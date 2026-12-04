@@ -8,6 +8,7 @@ import streamlit as st
 
 from montage_engine import (
     BASE_DIR,
+    DEFAULT_MUSIC_PATH,
     WORK_ROOT,
     build_official_montage,
     generate_smart_official_copy,
@@ -20,10 +21,11 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# Full RTL Official Styling + LARGE Clear Inputs & Textareas!
 st.markdown(
     """
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;800&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&display=swap');
     html, body, [class*="css"] {
         font-family: 'Cairo', sans-serif !important;
         direction: rtl;
@@ -43,30 +45,47 @@ st.markdown(
     }
     .official-header h1 {
         color: #ffffff !important;
-        font-size: 1.65rem !important;
+        font-size: 1.7rem !important;
         font-weight: 800 !important;
         margin: 0 0 6px 0 !important;
     }
     .official-header p {
         color: #e2c88c !important;
-        font-size: 0.98rem !important;
+        font-size: 1.02rem !important;
         margin: 0 !important;
-        font-weight: 600;
+        font-weight: 700;
     }
     .section-card {
         background: #ffffff;
         border: 1px solid #dce5df;
-        border-right: 5px solid #0b4f32;
+        border-right: 6px solid #0b4f32;
         border-radius: 12px;
         padding: 14px 18px;
         margin-bottom: 14px;
+        font-size: 1.12rem;
+    }
+    /* Make all text boxes and script editors LARGE, bold, and easy to read! */
+    textarea, input[type="text"] {
+        font-family: 'Cairo', sans-serif !important;
+        font-size: 1.22rem !important;
+        font-weight: 700 !important;
+        line-height: 1.8 !important;
+        color: #0b2e1d !important;
+        direction: rtl !important;
+        text-align: right !important;
+    }
+    label p {
+        font-size: 1.05rem !important;
+        font-weight: 700 !important;
+        color: #143323 !important;
     }
     .stButton > button[kind="primary"] {
         background-color: #0b4f32 !important;
         border-color: #c5a059 !important;
         color: #ffffff !important;
-        font-weight: 700 !important;
-        padding: 0.65rem 1.2rem !important;
+        font-weight: 800 !important;
+        font-size: 1.12rem !important;
+        padding: 0.7rem 1.2rem !important;
         border-radius: 10px !important;
         width: 100%;
     }
@@ -93,13 +112,14 @@ st.markdown(
 
 today_str = datetime.date.today().strftime("%Y/%m/%d")
 if "report_title" not in st.session_state:
-    st.session_state.report_title = "تقرير ميداني | جهود الضبط والسلامة المرورية بمحافظة العارضة"
+    st.session_state.report_title = "توثيق ميداني | جهود الضبط وتنظيم الحركة المرورية بمحافظة العارضة"
 if "report_subtitle" not in st.session_state:
-    st.session_state.report_subtitle = "قسم مرور محافظة العارضة • المتابعة الميدانية المستمرة"
+    st.session_state.report_subtitle = "مرور منطقة جازان • قسم مرور محافظة العارضة"
 if "voiceover_script" not in st.session_state:
     st.session_state.voiceover_script = (
-        f"توثيق ميداني صادر عن قسم مرور محافظة العارضة بمرور منطقة جازان بتاريخ {today_str}، "
-        "يستعرض جهود الفرق الميدانية في تعزيز الانضباط والسلامة المرورية."
+        "في إطار الجهود الميدانية المستمرة لمرور منطقة جازان، باشر قسم مرور محافظة العارضة خطته الميدانية لتنظيم وتسهيل الحركة المرورية. "
+        "وشملت المهام انتشار الدوريات الرسمية في المحاور والمداخل الرئيسية لضمان انسيابية السير وسلامة مستخدمي الطريق. "
+        "ويأتي ذلك امتداداً لحرص الإدارة العامة للمرور على تحقيق أعلى معايير السلامة المرورية في المحافظة."
     )
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
@@ -136,7 +156,7 @@ with st.sidebar:
     else:
         st.info("سيتم استخدام الشعار الدرعي الرسمي الافتراضي")
 
-    st.markdown("#### 📐 مقاس التصدير وعناصر الشاشة")
+    st.markdown("#### 📐 مقاس الفيديو وحجم الخط")
     orientation_label = st.radio(
         "مقاس الفيديو النهائي",
         options=[
@@ -147,9 +167,21 @@ with st.sidebar:
     )
     orientation = "portrait" if "طولي" in orientation_label else "landscape"
 
-    photo_sec = st.slider("مدة عرض كل صورة ثابتة (بالثواني)", min_value=2, max_value=10, value=4)
-    st.caption("مقاطع الفيديو تُدمج بكامل مدتها الأصلية 100% دون أي قص.")
+    font_size_choice = st.select_slider(
+        "حجم الخط والعناوين على الفيديو",
+        options=["متوسط", "كبير وواضح (موصى به)", "ضخم جداً للجوال"],
+        value="كبير وواضح (موصى به)",
+    )
+    font_scale_map = {
+        "متوسط": 1.10,
+        "كبير وواضح (موصى به)": 1.35,
+        "ضخم جداً للجوال": 1.52,
+    }
+    font_scale = font_scale_map[font_size_choice]
 
+    photo_sec = st.slider("مدة عرض كل صورة ثابتة (بالثواني)", min_value=2, max_value=10, value=4)
+
+    enable_transitions = st.checkbox("تفعيل المؤثرات البصرية والصوتية الانتقالية بين المشاهد", value=True)
     dedup_enabled = st.checkbox("استبعاد النسخ المكررة (- Copy) تلقائياً", value=True)
     include_intro = st.checkbox("إضافة ديباجة افتتاحية رسمية (3.5 ثانية)", value=True)
     include_outro = st.checkbox("إضافة شاشة خاتمة رسمية (3 ثوانٍ)", value=True)
@@ -165,6 +197,7 @@ with col_m1:
     mission_type = st.selectbox(
         "نوع المهمة الميدانية",
         options=[
+            "تغطية مشاركة مرورية في فعالية أو افتتاح رسمي",
             "حملة ميدانية مرورية",
             "تنظيم وتسهيل حركة السير",
             "مباشرة حادث مروري",
@@ -175,8 +208,8 @@ with col_m1:
     )
 with col_m2:
     quick_notes = st.text_input(
-        "اكتب رؤوس أقلام سريعة عن الموقع أو الحملة (اختياري)",
-        placeholder="مثال: ضبط الدراجات النارية المخالفة بمثلث العارضة والشارع العام",
+        "اكتب موضوع التقرير أو اسم الموقع / الفعالية",
+        placeholder="مثال: حفل افتتاح منتزه مطل العارضة",
     )
 
 gemini_key = ""
@@ -185,7 +218,7 @@ try:
 except Exception:
     gemini_key = ""
 
-if st.button("✨ توليد الصياغة الرسمية تلقائياً"):
+if st.button("✨ توليد الصياغة الرسمية المتكاملة تلقائياً"):
     generated = generate_smart_official_copy(
         mission_type=mission_type,
         raw_notes=quick_notes,
@@ -195,46 +228,94 @@ if st.button("✨ توليد الصياغة الرسمية تلقائياً"):
     st.session_state.report_title = generated["title"]
     st.session_state.report_subtitle = generated["subtitle"]
     st.session_state.voiceover_script = generated["voiceover"]
-    st.toast("تم تحديث النصوص بالصياغة الرسمية المعتمدة!", icon="✅")
+    st.toast("تم توليد العناوين والنص الإعلامي الرسمي المتكامل!", icon="✅")
 
-c_txt1, c_txt2 = st.columns(2)
+c_txt1, c_txt2 = st.columns([3, 2])
 with c_txt1:
-    title_val = st.text_input("العنوان الرسمي في الديباجة والشريط السفلي", key="report_title")
+    title_val = st.text_input("العنوان الرسمي الكبير في الديباجة والشريط السفلي", key="report_title")
 with c_txt2:
     subtitle_val = st.text_input("النص الفرعي أسفل الشريط الرسمي", key="report_subtitle")
 
-# Step 2: Audio Mode
-st.markdown('<div class="section-card"><b>2️⃣ إعدادات الصوت والتعليق الرسمي</b></div>', unsafe_allow_html=True)
+# Step 2: Music, Sound Effects & Optional Natural Broadcast Voiceover
+st.markdown('<div class="section-card"><b>2️⃣ الموسيقى الرسمية والمؤثرات والتعليق الصوتي</b></div>', unsafe_allow_html=True)
+
 audio_choice = st.radio(
-    "اختر طريقة معالجة الصوت في الفيديو الرسمي",
+    "اختر نمط الإخراج الصوتي للتقرير الرسمي",
     options=[
-        "كتم صوت الشارع والرياح نهائياً (تقرير رسمي صامت)",
-        "تعليق صوتي عربي رسمي بالذكاء الاصطناعي (مع كتم ضوضاء الشارع)",
-        "الإبقاء على الصوت الأصلي لمقاطع الفيديو",
+        "🎵 موسيقى رسمية فخمة + مؤثرات انتقال فقط (بدون تعليق صوتي — موصى به)",
+        "🎙️ تعليق إخباري طبيعي سلس + موسيقى خلفية رسمية هادئة ومؤثرات",
+        "🎙️ تعليق إخباري طبيعي سلس فقط (بدون موسيقى)",
+        "🔊 الصوت الأصلي للمقاطع + موسيقى خلفية رسمية خفيفة",
+        "🔇 صامت رسمي (كتم ضوضاء الشارع تماماً)",
     ],
-    horizontal=True,
+    index=0,
 )
 
-if "كتم صوت الشارع والرياح" in audio_choice:
-    audio_mode = "mute"
-elif "تعليق صوتي" in audio_choice:
-    audio_mode = "ai_voiceover"
+if "موسيقى رسمية فخمة + مؤثرات انتقال فقط" in audio_choice:
+    audio_mode = "music_only"
+elif "تعليق إخباري طبيعي سلس + موسيقى" in audio_choice:
+    audio_mode = "vo_with_music"
+elif "تعليق إخباري طبيعي سلس فقط" in audio_choice:
+    audio_mode = "vo_only"
+elif "الصوت الأصلي للمقاطع" in audio_choice:
+    audio_mode = "original_with_music"
 else:
-    audio_mode = "original"
+    audio_mode = "mute"
 
-voice_name = "ar-SA-HamedNeural"
-if audio_mode == "ai_voiceover":
+custom_music_path = None
+music_vol = 0.35
+
+if audio_mode in ("music_only", "vo_with_music", "original_with_music"):
+    m_col1, m_col2 = st.columns([1, 2])
+    with m_col1:
+        music_vol_pct = st.slider("مستوى صوت الموسيقى الرسمية (%)", min_value=10, max_value=80, value=38, step=2)
+        music_vol = music_vol_pct / 100.0
+        if DEFAULT_MUSIC_PATH.exists():
+            st.caption("🎼 الموسيقى الرسمية المدمجة جاهزة (يمكنك معاينتها أو رفع ملف خاص):")
+            st.audio(str(DEFAULT_MUSIC_PATH))
+    with m_col2:
+        uploaded_music = st.file_uploader(
+            "اختياري: ارفع ملف موسيقى أو شيلة رسمية خاصة بك (MP3 / WAV / M4A) لاستبدال الموسيقى الافتراضية",
+            type=["mp3", "wav", "m4a", "aac", "ogg"],
+            key="custom_music_uploader",
+        )
+        if uploaded_music is not None:
+            ext_m = Path(uploaded_music.name).suffix.lower() or ".mp3"
+            saved_m = WORK_ROOT / f"custom_music{ext_m}"
+            saved_m.parent.mkdir(parents=True, exist_ok=True)
+            saved_m.write_bytes(uploaded_music.getbuffer())
+            custom_music_path = str(saved_m)
+            st.success(f"تم تفعيل الملف الصوتي المرفوع: {uploaded_music.name}")
+
+voice_name = "ar-KW-FahedNeural"
+if audio_mode in ("vo_with_music", "vo_only"):
     v_col1, v_col2 = st.columns([3, 1])
     with v_col1:
-        st.text_area("نص التعليق الصوتي الرسمي (يمكنك تعديله)", key="voiceover_script", height=85)
+        st.text_area(
+            "نص التعليق الإخباري الرسمي (بخط كبير وواضح — يمكنك التعديل أو الإضافة بحرية)",
+            key="voiceover_script",
+            height=165,
+        )
     with v_col2:
         voice_label = st.selectbox(
-            "نبرة المعلق الرسمي",
-            options=["صوت رجالي سعودي رسمي (حامد)", "صوت نسائي سعودي رسمي (زارية)"],
+            "صوت المذيع الإخباري",
+            options=[
+                "فهد — مذيع وثائقي فخم وسلس جداً (موصى به)",
+                "عبدالله — مذيع إخباري رسمي رزين",
+                "حامد — مذيع رسمي سعودي",
+                "زارية — معلقة إخبارية رسمية",
+            ],
         )
-        voice_name = "ar-SA-HamedNeural" if "حامد" in voice_label else "ar-SA-ZariyahNeural"
+        if "فهد" in voice_label:
+            voice_name = "ar-KW-FahedNeural"
+        elif "عبدالله" in voice_label:
+            voice_name = "ar-OM-AbdullahNeural"
+        elif "حامد" in voice_label:
+            voice_name = "ar-SA-HamedNeural"
+        else:
+            voice_name = "ar-SA-ZariyahNeural"
 
-# Step 3: Upload Videos & Photos (with Zero-Copy Deduplication!)
+# Step 3: Upload Videos & Photos
 st.markdown(
     '<div class="section-card"><b>3️⃣ رفع مقاطع الفيديو والصور الميدانية (بجودتها ومدتها الكاملة)</b></div>',
     unsafe_allow_html=True,
@@ -263,7 +344,7 @@ if uploaded_media:
 
     if skipped_dups > 0:
         st.warning(
-            f"تم اكتشاف واستبعاد **{skipped_dups}** ملف مكرر (`Copy`) تلقائياً لمنع تكرار المشاهد وتسريع الإنتاج! الصافي الفعلي: **{len(unique_files)}** مشهد."
+            f"تم اكتشاف واستبعاد **{skipped_dups}** ملف مكرر (`Copy`) تلقائياً لمنع تكرار المشاهد! الصافي الفعلي: **{len(unique_files)}** مشهد."
         )
     else:
         st.info(f"تم إرفاق **{len(unique_files)}** مشهد جاهز للدمج.")
@@ -285,16 +366,15 @@ if uploaded_media:
     )
     ordered_uploads = [labels_map[k] for k in selected_order]
 
-# Step 4: Render & Download (RAM-Safe File Streaming + Automatic Desktop Copy on Windows!)
+# Step 4: Render & Download
 st.markdown('<div class="section-card"><b>4️⃣ الإنتاج والمعاينة والتحميل المباشر للإدارة</b></div>', unsafe_allow_html=True)
 
-if st.button("🎬 بدء المونتاج الرسمي وإنتاج الفيديو بجودة Full HD", type="primary", disabled=(len(ordered_uploads) == 0)):
+if st.button("🎬 بدء المونتاج الرسمي بالموسيقى والمؤثرات بجودة Full HD", type="primary", disabled=(len(ordered_uploads) == 0)):
     prog_bar = st.progress(0.0, text="جاري بدء المحرك السريع...")
 
     try:
         exports_dir = WORK_ROOT / "exports"
         exports_dir.mkdir(parents=True, exist_ok=True)
-        # Clean previous exports to keep container disk lean
         for old_f in exports_dir.glob("*.mp4"):
             try:
                 old_f.unlink()
@@ -343,6 +423,10 @@ if st.button("🎬 بدء المونتاج الرسمي وإنتاج الفيد�
             audio_mode=audio_mode,
             voiceover_text=st.session_state.get("voiceover_script", ""),
             voice_name=voice_name,
+            music_volume=music_vol,
+            custom_music_path=custom_music_path,
+            enable_transitions=enable_transitions,
+            font_scale=font_scale,
             photo_duration=float(photo_sec),
             include_intro=include_intro,
             include_outro=include_outro,
@@ -354,7 +438,6 @@ if st.button("🎬 بدء المونتاج الرسمي وإنتاج الفيد�
             progress_callback=update_ui,
         )
 
-        # If running locally on Windows PC, automatically save a copy directly on the user's Desktop!
         desktop_saved_path = ""
         if os.name == "nt":
             desktop_dir = Path.home() / "Desktop" / "تقارير_مرور_العارضة"
@@ -386,7 +469,6 @@ if "last_rendered_mp4" in st.session_state and os.path.exists(st.session_state["
     if st.session_state.get("last_desktop_copy"):
         st.info(f"💻 تم أيضاً حفظ نسخة مباشرة على سطح المكتب تلقائياً في:\n`{st.session_state['last_desktop_copy']}`")
 
-    # Stream file handle directly to st.download_button (ZERO giant bytes allocation in Python RAM!)
     with open(mp4_path, "rb") as f_stream:
         st.download_button(
             label=f"⬇️ تحميل الفيديو الرسمي الجاهز للإرسال للإدارة ({file_size_mb:.1f} MB)",

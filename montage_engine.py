@@ -17,9 +17,26 @@ BASE_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = BASE_DIR / "assets"
 ASSETS_DIR.mkdir(exist_ok=True)
 
-# Use real disk directory rather than /tmp (which is RAM-backed tmpfs on Streamlit Cloud!)
+DEFAULT_MUSIC_PATH = ASSETS_DIR / "official_music.mp3"
+DEFAULT_SFX_PATH = ASSETS_DIR / "transition_whoosh.mp3"
+
 WORK_ROOT = BASE_DIR / "temp_work"
 WORK_ROOT.mkdir(exist_ok=True)
+
+ARABIC_MONTHS = {
+    1: "يناير",
+    2: "فبراير",
+    3: "مارس",
+    4: "أبريل",
+    5: "مايو",
+    6: "يونيو",
+    7: "يوليو",
+    8: "أغسطس",
+    9: "سبتمبر",
+    10: "أكتوبر",
+    11: "نوفمبر",
+    12: "ديسمبر",
+}
 
 
 def get_ffmpeg_path() -> str:
@@ -161,9 +178,40 @@ def wrap_arabic_lines(
     lines.append(current)
     if len(lines) > max_lines:
         kept = lines[: max_lines - 1]
-        kept.append(" ".join(lines[max_lines - 1 :]))
+        tail = " ".join(lines[max_lines - 1 :])
+        while tail and measure_text(draw, tail, font)[0] > max_width and " " in tail:
+            tail = tail.rsplit(" ", 1)[0] + "..."
+        kept.append(tail)
         return kept
     return lines
+
+
+def clean_tts_arabic_script(raw_text: str) -> str:
+    """
+    Sanitize Arabic voiceover script so Neural TTS reads smoothly and naturally
+    without choppy pauses on slashes, detached tatweel prepositions, or symbols.
+    """
+    if not raw_text:
+        return ""
+    txt = raw_text.strip()
+    # Fix detached prepositions like 'بـ حفل' -> 'بحفل'
+    txt = re.sub(r"([بلكفو])ـ+\s+", r"\1", txt)
+    # Remove remaining tatweel kashida
+    txt = txt.replace("ـ", "")
+
+    # Convert YYYY/MM/DD or YYYY-MM-DD into natural spoken Arabic date
+    def _spoken_date(m: re.Match) -> str:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{d} {ARABIC_MONTHS[mo]} {y}"
+        return f"{d} {mo} {y}"
+
+    txt = re.sub(r"\b(20\d{2}|14\d{2})[/\-](\d{1,2})[/\-](\d{1,2})\b", _spoken_date, txt)
+
+    # Replace visual separators with natural broadcaster comma pauses
+    txt = re.sub(r"\s*[|•—–/\\]+\s*", " ، ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    return txt
 
 
 def build_official_emblem(size: int = 220, custom_logo_path: Optional[str] = None) -> Image.Image:
@@ -238,8 +286,9 @@ def render_intro_or_outro_card(
     region_name: str = "الإدارة العامة للمرور  •  مرور منطقة جازان",
     custom_logo_path: Optional[str] = None,
     is_outro: bool = False,
+    font_scale: float = 1.25,
 ) -> None:
-    """Create a rich, formal Saudi Traffic Full-HD Intro or Outro PNG card."""
+    """Create a rich, formal Saudi Traffic Full-HD Intro or Outro PNG card with large bold typography."""
     img = Image.new("RGBA", (width, height), (8, 52, 33, 255))
     bg_draw = ImageDraw.Draw(img)
 
@@ -259,32 +308,30 @@ def render_intro_or_outro_card(
 
     draw = ImageDraw.Draw(img)
 
-    margin = int(min(width, height) * 0.045)
-    draw.rectangle(
-        (margin, margin, width - margin, height - margin),
-        outline=(197, 160, 89, 235),
-        width=4,
-    )
+    margin = int(min(width, height) * 0.042)
+    draw.rectangle((margin, margin, width - margin, height - margin), outline=(197, 160, 89, 235), width=4)
     inner_m = margin + 12
-    draw.rectangle(
-        (inner_m, inner_m, width - inner_m, height - inner_m),
-        outline=(197, 160, 89, 110),
-        width=2,
-    )
+    draw.rectangle((inner_m, inner_m, width - inner_m, height - inner_m), outline=(197, 160, 89, 110), width=2)
 
     is_portrait = height > width
     cx = width // 2
+    base_dim = min(width, height)
 
-    logo_size = int(min(width, height) * (0.21 if is_portrait else 0.22))
+    logo_size = int(base_dim * (0.21 if is_portrait else 0.21))
     emblem = build_official_emblem(size=logo_size, custom_logo_path=custom_logo_path)
 
-    f_kicker = load_font(int(min(width, height) * 0.030), bold=True)
-    f_dept = load_font(int(min(width, height) * 0.038), bold=True)
-    f_title = load_font(int(min(width, height) * (0.045 if is_portrait else 0.048)), bold=True)
-    f_sub = load_font(int(min(width, height) * 0.031), bold=False)
-    f_date = load_font(int(min(width, height) * 0.028), bold=True)
+    s = min(max(font_scale, 0.9), 1.55)
+    kicker_px = int(base_dim * 0.028)
+    f_kicker = load_font(kicker_px, bold=True)
+    while kicker_px > 18 and measure_text(draw, "المملكة العربية السعودية  •  وزارة الداخلية  •  الأمن العام", f_kicker)[0] > int(width * 0.84):
+        kicker_px -= 2
+        f_kicker = load_font(kicker_px, bold=True)
+    f_dept = load_font(int(base_dim * 0.041 * min(s, 1.22)), bold=True)
+    f_title = load_font(int(base_dim * (0.048 if is_portrait else 0.050) * s), bold=True)
+    f_sub = load_font(int(base_dim * 0.033 * min(s, 1.28)), bold=True)
+    f_date = load_font(int(base_dim * 0.031 * min(s, 1.25)), bold=True)
 
-    top_y = int(height * (0.135 if is_portrait else 0.11))
+    top_y = int(height * (0.125 if is_portrait else 0.10))
     draw_ar_text(
         draw,
         (cx, top_y),
@@ -292,15 +339,15 @@ def render_intro_or_outro_card(
         f_kicker,
         (226, 200, 140, 255),
     )
-    draw_ar_text(draw, (cx, top_y + int(height * 0.045)), region_name, f_kicker, (235, 242, 238, 240))
+    draw_ar_text(draw, (cx, top_y + int(height * 0.045)), region_name, f_kicker, (235, 242, 238, 245))
 
-    logo_y = top_y + int(height * (0.092 if is_portrait else 0.082))
+    logo_y = top_y + int(height * (0.088 if is_portrait else 0.078))
     img.paste(emblem, (cx - logo_size // 2, logo_y), emblem)
 
-    pill_y = logo_y + logo_size + int(height * 0.045)
+    pill_y = logo_y + logo_size + int(height * 0.043)
     dept_w, dept_h = measure_text(draw, department_name, f_dept)
-    pill_w = dept_w + 80
-    pill_h = dept_h + 32
+    pill_w = min(int(width * 0.86), dept_w + 84)
+    pill_h = dept_h + 34
     draw.rounded_rectangle(
         (cx - pill_w // 2, pill_y - pill_h // 2, cx + pill_w // 2, pill_y + pill_h // 2),
         radius=pill_h // 2,
@@ -308,30 +355,33 @@ def render_intro_or_outro_card(
     )
     draw_ar_text(draw, (cx, pill_y), department_name, f_dept, (10, 46, 29, 255))
 
-    content_y = pill_y + int(height * (0.11 if is_portrait else 0.12))
-    max_text_w = int(width * 0.80)
+    content_y = pill_y + int(height * (0.105 if is_portrait else 0.115))
+    max_text_w = int(width * 0.84)
 
     if is_outro:
         closing_main = "تم إعداد وتوثيق هذا التقرير الميداني"
         closing_sub = f"بإشراف {department_name}"
-        draw_ar_text(draw, (cx, content_y), closing_main, f_title, (255, 255, 255, 255))
+        lines_out = wrap_arabic_lines(draw, closing_main, f_title, max_width=max_text_w, max_lines=2)
+        gap_out = int(base_dim * 0.072 * s)
+        for idx, ln in enumerate(lines_out):
+            draw_ar_text(draw, (cx, content_y + idx * gap_out), ln, f_title, (255, 255, 255, 255))
         draw_ar_text(
             draw,
-            (cx, content_y + int(height * 0.07)),
+            (cx, content_y + len(lines_out) * gap_out + int(height * 0.03)),
             closing_sub,
             f_sub,
             (226, 200, 140, 255),
         )
         draw_ar_text(
             draw,
-            (cx, height - margin - int(height * 0.065)),
+            (cx, height - margin - int(height * 0.062)),
             f"تاريخ التوثيق: {date_str}   •   أمنكم وسلامتكم غايتنا",
             f_date,
-            (210, 225, 216, 235),
+            (225, 238, 230, 245),
         )
     else:
         lines = wrap_arabic_lines(draw, title, f_title, max_width=max_text_w, max_lines=3)
-        line_gap = int(min(width, height) * 0.065)
+        line_gap = int(base_dim * 0.070 * s)
         for idx, line in enumerate(lines):
             draw_ar_text(
                 draw,
@@ -339,33 +389,29 @@ def render_intro_or_outro_card(
                 line,
                 f_title,
                 (255, 255, 255, 255),
+                stroke_width=2,
+                stroke_fill=(5, 28, 18, 220),
             )
 
-        sub_y = content_y + len(lines) * line_gap + int(height * 0.035)
+        sub_y = content_y + len(lines) * line_gap + int(height * 0.032)
         if subtitle:
             sub_lines = wrap_arabic_lines(draw, subtitle, f_sub, max_width=max_text_w, max_lines=2)
             for j, sline in enumerate(sub_lines):
                 draw_ar_text(
                     draw,
-                    (cx, sub_y + j * int(min(width, height) * 0.048)),
+                    (cx, sub_y + j * int(base_dim * 0.052 * min(s, 1.25))),
                     sline,
                     f_sub,
-                    (226, 200, 140, 255),
+                    (232, 206, 145, 255),
                 )
 
-        footer_y = height - margin - int(height * 0.065)
+        footer_y = height - margin - int(height * 0.062)
         draw.line(
-            [(cx - int(width * 0.28), footer_y - 34), (cx + int(width * 0.28), footer_y - 34)],
-            fill=(197, 160, 89, 150),
+            [(cx - int(width * 0.28), footer_y - 36), (cx + int(width * 0.28), footer_y - 36)],
+            fill=(197, 160, 89, 165),
             width=2,
         )
-        draw_ar_text(
-            draw,
-            (cx, footer_y),
-            f"تاريخ التقرير: {date_str}",
-            f_date,
-            (235, 242, 238, 255),
-        )
+        draw_ar_text(draw, (cx, footer_y), f"تاريخ التقرير: {date_str}", f_date, (240, 246, 242, 255))
 
     img.convert("RGB").save(output_png, format="PNG", optimize=True)
 
@@ -382,104 +428,131 @@ def render_transparent_overlay(
     show_logo: bool = True,
     show_lower_third: bool = True,
     scene_label: Optional[str] = None,
+    font_scale: float = 1.35,
 ) -> None:
-    """Create transparent RGBA overlay PNG for corner Traffic watermark, scene badge, and official lower-third."""
+    """Create transparent RGBA overlay PNG with LARGE, high-visibility Arabic broadcast lower-third & corner emblem."""
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     is_portrait = height > width
     base_dim = min(width, height)
 
-    pad_x = int(width * 0.04)
-    pad_y = int(height * 0.035)
+    pad_x = int(width * 0.035)
+    pad_y = int(height * 0.032)
 
+    # 1. Top-Right Official Corner Watermark + Larger Clear Label
     if show_logo:
-        logo_sz = int(base_dim * (0.115 if is_portrait else 0.12))
+        logo_sz = int(base_dim * (0.125 if is_portrait else 0.13))
         emblem = build_official_emblem(size=logo_sz, custom_logo_path=custom_logo_path)
         lx = width - pad_x - logo_sz
         ly = pad_y
 
-        f_corner = load_font(int(base_dim * 0.025), bold=True)
+        f_corner = load_font(int(base_dim * 0.031 * min(font_scale, 1.3)), bold=True)
         cw, ch = measure_text(draw, department_name, f_corner)
-        tag_h = max(ch + 20, int(logo_sz * 0.54))
-        tag_x1 = lx - cw - 34
+        tag_h = max(ch + 24, int(logo_sz * 0.58))
+        tag_x1 = lx - cw - 40
         tag_y1 = ly + (logo_sz - tag_h) // 2
         draw.rounded_rectangle(
             (tag_x1, tag_y1, lx + logo_sz // 2, tag_y1 + tag_h),
             radius=tag_h // 2,
-            fill=(8, 48, 30, 210),
-            outline=(197, 160, 89, 215),
-            width=2,
+            fill=(8, 48, 30, 225),
+            outline=(197, 160, 89, 230),
+            width=3,
         )
         draw_ar_text(
             draw,
-            (tag_x1 + (cw + 28) // 2, tag_y1 + tag_h // 2),
+            (tag_x1 + (cw + 32) // 2, tag_y1 + tag_h // 2),
             department_name,
             f_corner,
             (255, 255, 255, 255),
         )
         overlay.paste(emblem, (lx, ly), emblem)
 
+    # 2. Top-Left Scene Number Badge (Larger & Clearer)
     if scene_label:
-        f_scene = load_font(int(base_dim * 0.024), bold=True)
+        f_scene = load_font(int(base_dim * 0.029 * min(font_scale, 1.3)), bold=True)
         sw, sh = measure_text(draw, scene_label, f_scene)
-        bx1, by1 = pad_x, pad_y + 12
-        bx2, by2 = bx1 + sw + 36, by1 + sh + 20
+        bx1, by1 = pad_x, pad_y + 10
+        bx2, by2 = bx1 + sw + 42, by1 + sh + 24
         draw.rounded_rectangle(
             (bx1, by1, bx2, by2),
             radius=(by2 - by1) // 2,
-            fill=(12, 35, 24, 200),
-            outline=(197, 160, 89, 200),
+            fill=(10, 38, 25, 215),
+            outline=(197, 160, 89, 215),
             width=2,
         )
-        draw_ar_text(draw, ((bx1 + bx2) // 2, (by1 + by2) // 2), scene_label, f_scene, (235, 212, 155, 255))
+        draw_ar_text(draw, ((bx1 + bx2) // 2, (by1 + by2) // 2), scene_label, f_scene, (238, 214, 155, 255))
 
+    # 3. Large, High-Contrast Broadcast Lower-Third Banner (supports 1 or 2 bold title lines!)
     if show_lower_third:
-        bar_margin_x = int(width * 0.035)
-        bar_bottom = height - int(height * (0.045 if is_portrait else 0.05))
-        bar_h = int(base_dim * (0.125 if is_portrait else 0.135))
-        bar_top = bar_bottom - bar_h
+        bar_margin_x = int(width * 0.03)
+        bar_bottom = height - int(height * (0.042 if is_portrait else 0.048))
         bar_left = bar_margin_x
         bar_right = width - bar_margin_x
+        accent_w = 18
+        max_bar_text_w = (bar_right - bar_left) - accent_w - 48
+
+        title_px = int(base_dim * 0.038 * font_scale)
+        f_bar_title = load_font(title_px, bold=True)
+        while title_px > 26:
+            raw_wrapped = wrap_arabic_lines(draw, banner_title, f_bar_title, max_width=max_bar_text_w, max_lines=5)
+            if len(raw_wrapped) <= 2 and all(measure_text(draw, ln, f_bar_title)[0] <= max_bar_text_w for ln in raw_wrapped):
+                break
+            title_px -= 2
+            f_bar_title = load_font(title_px, bold=True)
+        title_lines = wrap_arabic_lines(draw, banner_title, f_bar_title, max_width=max_bar_text_w, max_lines=2) or [banner_title]
+
+        info_line_test = f"{banner_subtitle}  •  {date_str}" if banner_subtitle else date_str
+        sub_px = int(base_dim * 0.027 * font_scale)
+        f_bar_sub = load_font(sub_px, bold=True)
+        while sub_px > 20 and measure_text(draw, info_line_test, f_bar_sub)[0] > max_bar_text_w:
+            sub_px -= 2
+            f_bar_sub = load_font(sub_px, bold=True)
+
+        _, th = measure_text(draw, title_lines[0], f_bar_title)
+        _, sh = measure_text(draw, "قسم", f_bar_sub)
+
+        line_spacing = int(th * 1.32)
+        bar_h = int(len(title_lines) * line_spacing + sh + 46)
+        bar_top = bar_bottom - bar_h
 
         draw.rounded_rectangle(
             (bar_left, bar_top, bar_right, bar_bottom),
-            radius=16,
-            fill=(8, 46, 29, 226),
-            outline=(197, 160, 89, 225),
+            radius=20,
+            fill=(7, 44, 28, 236),
+            outline=(197, 160, 89, 240),
             width=3,
         )
-        accent_w = 14
         draw.rounded_rectangle(
             (bar_right - accent_w, bar_top, bar_right, bar_bottom),
-            radius=8,
+            radius=10,
             fill=(197, 160, 89, 255),
         )
 
-        f_bar_title = load_font(int(base_dim * 0.029), bold=True)
-        f_bar_sub = load_font(int(base_dim * 0.022), bold=False)
-
-        text_right_x = bar_right - accent_w - 22
-        max_bar_text_w = (bar_right - bar_left) - 55
-
-        title_lines = wrap_arabic_lines(draw, banner_title, f_bar_title, max_width=max_bar_text_w, max_lines=1)
-        clean_title = title_lines[0] if title_lines else banner_title
+        text_right_x = bar_right - accent_w - 24
+        cur_y = bar_top + 20 + th // 2
+        for tline in title_lines:
+            draw_ar_text(
+                draw,
+                (text_right_x, cur_y),
+                tline,
+                f_bar_title,
+                (255, 255, 255, 255),
+                anchor="rm",
+                stroke_width=2,
+                stroke_fill=(4, 24, 15, 230),
+            )
+            cur_y += line_spacing
 
         info_line = f"{banner_subtitle}  •  {date_str}" if banner_subtitle else date_str
+        sub_lines = wrap_arabic_lines(draw, info_line, f_bar_sub, max_width=max_bar_text_w, max_lines=1)
+        clean_sub = sub_lines[0] if sub_lines else info_line
 
         draw_ar_text(
             draw,
-            (text_right_x, bar_top + int(bar_h * 0.36)),
-            clean_title,
-            f_bar_title,
-            (255, 255, 255, 255),
-            anchor="rm",
-        )
-        draw_ar_text(
-            draw,
-            (text_right_x, bar_top + int(bar_h * 0.74)),
-            info_line,
+            (text_right_x, bar_bottom - 18 - sh // 2),
+            clean_sub,
             f_bar_sub,
-            (226, 200, 140, 255),
+            (235, 208, 145, 255),
             anchor="rm",
         )
 
@@ -515,11 +588,16 @@ def encode_still_segment(
     width: int,
     height: int,
     overlay_png: Optional[str] = None,
+    enable_transitions: bool = True,
+    with_sfx: bool = False,
 ) -> None:
-    """Convert an image (Intro, Outro, or Photo) into an H.264 MP4 segment rapidly with -tune stillimage."""
+    """
+    Convert an image (Intro, Outro, or Photo) into an H.264 MP4 segment with smooth fade transitions,
+    subtle cinematic motion on photos, and optional broadcast whoosh sound cue.
+    """
     raw = Image.open(image_path).convert("RGB")
-    if raw.size == (width, height):
-        canvas = raw.convert("RGBA")
+    if raw.size == (width, height) and overlay_png is None:
+        base_rgb = raw
     else:
         small_w, small_h = max(32, width // 12), max(32, height // 12)
         bg = ImageOps.fit(raw, (small_w, small_h), Image.Resampling.BILINEAR)
@@ -532,54 +610,70 @@ def encode_still_segment(
         ox = (width - fg.width) // 2
         oy = (height - fg.height) // 2
         canvas.paste(fg.convert("RGBA"), (ox, oy))
+        base_rgb = canvas.convert("RGB")
 
-    if overlay_png and os.path.exists(overlay_png):
-        ov = Image.open(overlay_png).convert("RGBA")
-        if ov.size != (width, height):
-            ov = ov.resize((width, height), Image.Resampling.LANCZOS)
-        canvas = Image.alpha_composite(canvas, ov)
+    base_png = f"{output_mp4}.base.png"
+    base_rgb.save(base_png, format="PNG")
 
-    composed_png = f"{output_mp4}.frame.png"
-    canvas.convert("RGB").save(composed_png, format="PNG")
+    fade_d = min(0.42, duration_sec * 0.2)
+    fade_out_st = max(0.0, duration_sec - fade_d)
+
+    use_sfx = with_sfx and enable_transitions and DEFAULT_SFX_PATH.exists()
 
     try:
-        cmd = [
-            ffmpeg_exe,
-            "-y",
-            "-loop",
-            "1",
-            "-framerate",
-            "30",
-            "-t",
-            f"{duration_sec:.2f}",
-            "-i",
-            composed_png,
-            "-f",
-            "lavfi",
-            "-t",
-            f"{duration_sec:.2f}",
-            "-i",
-            "anullsrc=channel_layout=stereo:sample_rate=44100",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-tune",
-            "stillimage",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            "30",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
+        if overlay_png and os.path.exists(overlay_png):
+            # Subtle smooth zoom on photo while keeping official overlay 100% rock-steady + fade transitions!
+            total_frames = max(1, int(round(duration_sec * 30)))
+            fade_clause = (
+                f",fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f}"
+                if enable_transitions
+                else ""
+            )
+            vf_complex = (
+                f"[0:v]scale={int(width*1.06)}:{int(height*1.06)},"
+                f"zoompan=z='min(zoom+0.0012,1.05)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                f"d={total_frames}:s={width}x{height}:fps=30[z];"
+                f"[z][1:v]overlay=0:0:format=auto{fade_clause},format=yuv420p[vout]"
+            )
+            cmd = [ffmpeg_exe, "-y", "-i", base_png, "-loop", "1", "-t", f"{duration_sec:.2f}", "-i", overlay_png]
+            if use_sfx:
+                cmd += [
+                    "-f", "lavfi", "-t", f"{duration_sec:.2f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                    "-i", str(DEFAULT_SFX_PATH),
+                    "-filter_complex",
+                    vf_complex + ";[3:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.35,apad[sfx];[2:a][sfx]amix=inputs=2:duration=first:normalize=0[aout]",
+                    "-map", "[vout]", "-map", "[aout]",
+                ]
+            else:
+                cmd += [
+                    "-f", "lavfi", "-t", f"{duration_sec:.2f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                    "-filter_complex", vf_complex,
+                    "-map", "[vout]", "-map", "2:a:0",
+                ]
+        else:
+            vf_simple = (
+                f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},format=yuv420p"
+                if enable_transitions
+                else "format=yuv420p"
+            )
+            cmd = [
+                ffmpeg_exe, "-y",
+                "-loop", "1", "-framerate", "30", "-t", f"{duration_sec:.2f}", "-i", base_png,
+                "-f", "lavfi", "-t", f"{duration_sec:.2f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-vf", vf_simple,
+                "-map", "0:v:0", "-map", "1:a:0",
+            ]
+
+        cmd += [
+            "-c:v", "libx264",
+            "-preset", "superfast",
+            "-crf", "18",
+            "-pix_fmt", "yuv420p",
+            "-r", "30",
+            "-c:a", "aac",
+            "-b:a", "160k",
+            "-ar", "44100",
+            "-ac", "2",
             "-shortest",
             output_mp4,
         ]
@@ -587,8 +681,8 @@ def encode_still_segment(
         if res.returncode != 0:
             raise RuntimeError(f"FFmpeg still segment error:\n{res.stderr[-800:]}")
     finally:
-        if os.path.exists(composed_png):
-            os.remove(composed_png)
+        if os.path.exists(base_png):
+            os.remove(base_png)
 
 
 def encode_video_segment(
@@ -599,18 +693,26 @@ def encode_video_segment(
     width: int,
     height: int,
     keep_original_audio: bool = False,
+    enable_transitions: bool = True,
+    with_sfx: bool = False,
 ) -> None:
     """
     Encode a field video at FULL 100% original duration and Full HD sharpness (CRF 18),
-    using ultra-fast downscale-blur-upscale background fill (10x faster CPU!) + official overlay.
+    adding optional smooth visual fade-in and subtle transition sound cue without cutting a single frame.
     """
     meta = probe_media_with_ffmpeg(ffmpeg_exe, video_path)
+    dur = float(meta["duration"])
     has_audio = bool(meta["has_audio"]) and keep_original_audio
 
     small_w = (width // 12) // 2 * 2
     small_h = (height // 12) // 2 * 2
 
-    # Fast blur background (144x fewer pixels blurred!) while keeping foreground [vfg] 100% Full HD crisp!
+    fade_clause = ""
+    if enable_transitions and dur > 0.8:
+        fade_d = min(0.35, dur * 0.15)
+        fade_out_st = max(0.0, dur - fade_d)
+        fade_clause = f",fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f}"
+
     vf_complex = (
         f"[0:v]split=2[vbg][vfg];"
         f"[vbg]scale={small_w}:{small_h}:force_original_aspect_ratio=increase,"
@@ -618,144 +720,164 @@ def encode_video_segment(
         f"scale={width}:{height}:flags=bilinear[bg];"
         f"[vfg]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2[base];"
-        f"[base][1:v]overlay=0:0:format=auto,fps=30,format=yuv420p[vout]"
+        f"[base][1:v]overlay=0:0:format=auto,fps=30{fade_clause},format=yuv420p[vout]"
     )
 
+    use_sfx = with_sfx and enable_transitions and DEFAULT_SFX_PATH.exists()
+
     if has_audio:
-        cmd = [
-            ffmpeg_exe,
-            "-y",
-            "-i",
-            video_path,
-            "-i",
-            overlay_png,
-            "-filter_complex",
-            vf_complex,
-            "-map",
-            "[vout]",
-            "-map",
-            "0:a:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-crf",
-            "18",
-            "-r",
-            "30",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "160k",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
-            output_mp4,
-        ]
+        if use_sfx:
+            af_part = ";[0:a]aresample=44100,aformat=channel_layouts=stereo[va];[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.30,apad[sfx];[va][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
+            cmd = [
+                ffmpeg_exe, "-y",
+                "-i", video_path,
+                "-i", overlay_png,
+                "-i", str(DEFAULT_SFX_PATH),
+                "-filter_complex", vf_complex + af_part,
+                "-map", "[vout]", "-map", "[aout]",
+            ]
+        else:
+            cmd = [
+                ffmpeg_exe, "-y",
+                "-i", video_path,
+                "-i", overlay_png,
+                "-filter_complex", vf_complex,
+                "-map", "[vout]", "-map", "0:a:0",
+            ]
     else:
-        cmd = [
-            ffmpeg_exe,
-            "-y",
-            "-i",
-            video_path,
-            "-i",
-            overlay_png,
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=channel_layout=stereo:sample_rate=44100",
-            "-filter_complex",
-            vf_complex,
-            "-map",
-            "[vout]",
-            "-map",
-            "2:a:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "superfast",
-            "-crf",
-            "18",
-            "-r",
-            "30",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
-            "-shortest",
-            output_mp4,
-        ]
+        if use_sfx:
+            af_part = ";[3:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.35,apad[sfx];[2:a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
+            cmd = [
+                ffmpeg_exe, "-y",
+                "-i", video_path,
+                "-i", overlay_png,
+                "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-i", str(DEFAULT_SFX_PATH),
+                "-filter_complex", vf_complex + af_part,
+                "-map", "[vout]", "-map", "[aout]",
+                "-shortest",
+            ]
+        else:
+            cmd = [
+                ffmpeg_exe, "-y",
+                "-i", video_path,
+                "-i", overlay_png,
+                "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+                "-filter_complex", vf_complex,
+                "-map", "[vout]", "-map", "2:a:0",
+                "-shortest",
+            ]
+
+    cmd += [
+        "-c:v", "libx264",
+        "-preset", "superfast",
+        "-crf", "18",
+        "-r", "30",
+        "-c:a", "aac",
+        "-b:a", "160k",
+        "-ar", "44100",
+        "-ac", "2",
+        output_mp4,
+    ]
 
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
         raise RuntimeError(f"فشل معالجة مقطع الفيديو:\n{res.stderr[-900:]}")
 
 
-async def _synthesize_edge_tts(text: str, out_mp3: str, voice: str = "ar-SA-HamedNeural") -> None:
+async def _synthesize_edge_tts(text: str, out_mp3: str, voice: str = "ar-KW-FahedNeural") -> None:
     import edge_tts
 
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate="-4%")
+    # Keep rate="+0%" (native neural speed) to prevent time-stretching choppiness!
+    communicate = edge_tts.Communicate(text=text, voice=voice, rate="+0%")
     await communicate.save(out_mp3)
 
 
-def generate_arabic_voiceover(text: str, out_mp3: str, voice: str = "ar-SA-HamedNeural") -> bool:
-    """Generate Saudi Arabic formal AI voiceover via edge-tts. Returns True on success."""
-    if not text.strip():
+def generate_arabic_voiceover(text: str, out_mp3: str, voice: str = "ar-KW-FahedNeural") -> bool:
+    """Generate natural smooth Gulf/Saudi Arabic broadcast voiceover via edge-tts."""
+    cleaned = clean_tts_arabic_script(text)
+    if not cleaned:
         return False
     try:
-        asyncio.run(_synthesize_edge_tts(text.strip(), out_mp3, voice=voice))
+        asyncio.run(_synthesize_edge_tts(cleaned, out_mp3, voice=voice))
         return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000
     except Exception:
         return False
 
 
-def mix_voiceover_onto_video(
+def finalize_master_audio(
     ffmpeg_exe: str,
     concat_mp4: str,
-    voiceover_mp3: str,
     final_mp4: str,
-    start_delay_ms: int = 800,
+    total_duration: float,
+    music_path: Optional[str] = None,
+    music_volume: float = 0.35,
+    voiceover_mp3: Optional[str] = None,
+    start_delay_ms: int = 1200,
 ) -> None:
-    """Overlay AI voiceover onto the assembled video without re-encoding video (-c:v copy)."""
-    af_complex = (
-        f"[1:a]adelay={start_delay_ms}|{start_delay_ms},apad[vo];"
-        f"[0:a][vo]amix=inputs=2:duration=first:dropout_transition=0,volume=1.6[aout]"
+    """
+    Mix official background music (looped seamlessly with fade-in/out) and/or natural resampled 44.1kHz
+    stereo voiceover onto the assembled video WITHOUT re-encoding video (-c:v copy) and WITHOUT audio clipping!
+    """
+    has_music = bool(music_path and os.path.exists(music_path))
+    has_vo = bool(voiceover_mp3 and os.path.exists(voiceover_mp3))
+
+    if not has_music and not has_vo:
+        if concat_mp4 != final_mp4:
+            os.replace(concat_mp4, final_mp4)
+        return
+
+    cmd = [ffmpeg_exe, "-y", "-i", concat_mp4]
+    filter_parts = ["[0:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[base_a]"]
+    mix_inputs = ["[base_a]"]
+    next_idx = 1
+
+    if has_music:
+        cmd += ["-stream_loop", "-1", "-i", str(music_path)]
+        fade_out_st = max(0.5, total_duration - 2.5)
+        # Lower music automatically when voiceover is also active so speech is crystal clear
+        eff_mus_vol = min(music_volume, 0.16) if has_vo else music_volume
+        filter_parts.append(
+            f"[{next_idx}:a]atrim=0:{total_duration:.2f},asetpts=PTS-STARTPTS,"
+            f"aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+            f"afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_st:.2f}:d=2.5,"
+            f"volume={eff_mus_vol:.2f}[mus_a]"
+        )
+        mix_inputs.append("[mus_a]")
+        next_idx += 1
+
+    if has_vo:
+        cmd += ["-i", str(voiceover_mp3)]
+        # Resample 24kHz mono TTS to 44.1kHz stereo FIRST before adelay to completely eliminate choppiness!
+        filter_parts.append(
+            f"[{next_idx}:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+            f"highpass=f=75,adelay={start_delay_ms}|{start_delay_ms},apad[vo_a]"
+        )
+        mix_inputs.append("[vo_a]")
+        next_idx += 1
+
+    n_in = len(mix_inputs)
+    filter_parts.append(
+        f"{''.join(mix_inputs)}amix=inputs={n_in}:duration=first:dropout_transition=0:normalize=0,"
+        f"alimiter=limit=0.93:attack=5:release=50[aout]"
     )
-    cmd = [
-        ffmpeg_exe,
-        "-y",
-        "-i",
-        concat_mp4,
-        "-i",
-        voiceover_mp3,
-        "-filter_complex",
-        af_complex,
-        "-map",
-        "0:v:0",
-        "-map",
-        "[aout]",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "160k",
-        "-ar",
-        "44100",
-        "-ac",
-        "2",
-        "-movflags",
-        "+faststart",
+
+    cmd += [
+        "-filter_complex", ";".join(filter_parts),
+        "-map", "0:v:0",
+        "-map", "[aout]",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-ar", "44100",
+        "-ac", "2",
+        "-movflags", "+faststart",
         final_mp4,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
-        os.replace(concat_mp4, final_mp4)
+        if concat_mp4 != final_mp4 and os.path.exists(concat_mp4):
+            os.replace(concat_mp4, final_mp4)
 
 
 def generate_smart_official_copy(
@@ -764,14 +886,18 @@ def generate_smart_official_copy(
     date_str: str,
     gemini_api_key: Optional[str] = None,
 ) -> Dict[str, str]:
+    """
+    Generate rich, eloquent Saudi Traffic Media Center phrasing from quick field notes.
+    """
     notes = raw_notes.strip() or mission_type
 
     if gemini_api_key and gemini_api_key.strip():
         try:
             prompt = (
-                "أنت محرر تقارير رسمية في الإدارة العامة للمرور (مرور منطقة جازان - قسم مرور محافظة العارضة). "
-                f"حول هذه الملاحظة الميدانية ({notes}) ونوع المهمة ({mission_type}) بتاريخ ({date_str}) إلى 3 نصوص رسمية موجزة جداً بصيغة JSON فقط بالمفاتيح: "
-                "title (عنوان رسمي من 6 إلى 11 كلمة)، subtitle (شريط سفلي مختصر من 5 إلى 9 كلمات)، voiceover (تعليق صوتي رسمي فخم من جملتين لقراءته على الفيديو)."
+                "أنت محرر تقارير إعلامية رسمية في الإدارة العامة للمرور (مرور منطقة جازان - قسم مرور محافظة العارضة). "
+                f"حول هذه الملاحظة الميدانية ({notes}) ونوع المهمة ({mission_type}) بتاريخ ({date_str}) إلى 3 نصوص رسمية بصيغة JSON فقط بالمفاتيح: "
+                "title (عنوان رسمي فخم من 6 إلى 11 كلمة)، subtitle (شريط سفلي مختصر من 5 إلى 9 كلمات)، "
+                "voiceover (نص تعليق صوتي إخباري تلفزيوني متكامل وطبيعي من 3 جمل مترابطة وسلسة بدون رموز أو شرطات مائلة)."
             )
             url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_api_key.strip()}"
             resp = requests.post(
@@ -797,44 +923,58 @@ def generate_smart_official_copy(
             pass
 
     templates = {
+        "تغطية مشاركة مرورية في فعالية أو افتتاح رسمي": {
+            "title": f"توثيق ميداني | الخطة المرورية لتغطية {notes}",
+            "subtitle": "مرور منطقة جازان • قسم مرور محافظة العارضة",
+            "voiceover": (
+                f"في إطار الجهود الميدانية المستمرة لمرور منطقة جازان، باشر قسم مرور محافظة العارضة تنفيذ خطته المرورية الميدانية لتأمين وتنظيم الحركة خلال {notes}. "
+                "وشملت الأعمال انتشار الدوريات الرسمية في المداخل والمحاور الرئيسية لتسهيل انسيابية السير وخدمة الزوار ومرتادي الموقع. "
+                "ويأتي ذلك امتداداً لحرص الإدارة العامة للمرور على تحقيق أعلى مستويات السلامة والانضباط المروري في كافة الفعاليات والمناسبات."
+            ),
+        },
         "حملة ميدانية مرورية": {
             "title": f"تقرير ميداني | تنفيذ حملة الضبط المروري - {notes}",
             "subtitle": "قسم مرور محافظة العارضة • تعزيز السلامة والانضباط المروري",
             "voiceover": (
-                f"توثيق ميداني صادر عن قسم مرور محافظة العارضة بمرور منطقة جازان، "
-                f"يرصد جهود الفرق الميدانية في {notes} بتاريخ {date_str}، تعزيزاً للسلامة المرورية وحفاظاً على أمن الطرق."
+                f"ضمن الحملات الميدانية المتواصلة لتعزيز السلامة على الطرق، نفذ قسم مرور محافظة العارضة بمرور منطقة جازان حملة مرورية موسعة شملت {notes}. "
+                "وتركزت جهود الفرق الميدانية على متابعة الانضباط المروري والحد من المخالفات المؤثرة على سلامة مستخدمي الطريق. "
+                "وتتواصل هذه الجهود الميدانية على مدار الساعة حفاظاً على الأرواح والممتلكات وتحقيقاً لأمن وسلامة الجميع."
             ),
         },
         "تنظيم وتسهيل حركة السير": {
             "title": f"توثيق ميداني | تنظيم وانسيابية الحركة المرورية - {notes}",
             "subtitle": "قسم مرور محافظة العارضة • المتابعة الميدانية لحركة السير",
             "voiceover": (
-                f"جانب من التواجد الميداني لدوريات قسم مرور محافظة العارضة لتنظيم وتسهيل حركة السير في {notes}، "
-                f"وضمان أعلى درجات الانسيابية والسلامة لمستخدمي الطريق."
+                f"يرصد هذا التقرير جانب من التواجد الميداني المكثف لدوريات قسم مرور محافظة العارضة لتنظيم وتسهيل حركة السير في {notes}. "
+                "حيث باشرت الفرق الميدانية توزيع المسارات وفك الاختناقات المرورية لضمان انسيابية الحركة بكل يسر وسهولة. "
+                "يأتي ذلك ضمن الخطط التشغيلية اليومية لمرور منطقة جازان لرفع كفاءة السلامة المرورية على كافة المحاور."
             ),
         },
         "مباشرة حادث مروري": {
             "title": f"تقرير مباشرة ميدانية | التعامل المروري مع بلاغ - {notes}",
             "subtitle": "قسم مرور محافظة العارضة • سرعة الاستجابة وتأمين الموقع",
             "voiceover": (
-                f"توثيق لمباشرة دوريات قسم مرور محافظة العارضة لموقع {notes}، "
-                f"حيث جرى تأمين الموقع وتنظيم المسارات واستكمال الإجراءات النظامية في حينه."
+                f"باشرت دوريات قسم مرور محافظة العارضة بمرور منطقة جازان في وقت قياسي موقع البلاغ المروري في {notes}. "
+                "وجرى فور الوصول تأمين الموقع بالكامل وتنظيم حركة المركبات المجاورة لمنع أي تكدس أو مخاطر إضافية على الطريق. "
+                "كما استكملت الفرق المختصة إجراءات المعاينة والرفع الميداني وفق الأنظمة والتعليمات المعتمدة."
             ),
         },
         "رصد وضبط مخالفات": {
             "title": f"تقرير ضبط ميداني | رصد المخالفات المؤثرة على السلامة - {notes}",
             "subtitle": "قسم مرور محافظة العارضة • تطبيق الأنظمة وحماية الأرواح",
             "voiceover": (
-                f"تقرير مرئي يوثق أعمال الرصد والضبط الميداني بقسم مرور محافظة العارضة حيال {notes}، "
-                f"ضمن الجهود المستمرة للحد من السلوكيات الخاطئة وحماية مستخدمي الطريق."
+                f"توثيق مرئي لأعمال الرصد والضبط الميداني التي نفذها قسم مرور محافظة العارضة حيال {notes}. "
+                "وتهدف هذه الإجراءات الحازمة إلى ردع السلوكيات المرورية الخاطئة التي تهدد سلامة قائدي المركبات وعابري الطريق. "
+                "ويؤكد قسم مرور محافظة العارضة استمرار المتابعة الميدانية الدقيقة لتطبيق النظام وحماية المجتمع."
             ),
         },
         "إزالة مركبات مهملة وتالفة": {
             "title": f"تقرير ميداني | متابعة ورفع المركبات المهملة والتالفة - {notes}",
             "subtitle": "قسم مرور محافظة العارضة • معالجة الملاحظات الميدانية",
             "voiceover": (
-                f"توثيق لأعمال قسم مرور محافظة العارضة في حصر ورفع المركبات المهملة والتالفة في {notes}، "
-                f"استكمالاً للإجراءات النظامية المعتمدة."
+                f"نفذ قسم مرور محافظة العارضة جولة ميدانية مخصصة لحصر ومتابعة ورفع المركبات المهملة والتالفة في {notes}. "
+                "وجرى اتخاذ الإجراءات النظامية المتبعة بالتنسيق مع الجهات ذات العلاقة لمعالجة مظاهر التشوه البصري وإخلاء المواقف والطرقات. "
+                "وتستمر الجولات الرقابية تباعاً لتحسين المشهد الحضري وتعزيز السلامة العامة في المحافظة."
             ),
         },
     }
@@ -845,8 +985,9 @@ def generate_smart_official_copy(
             "title": f"تقرير توثيق ميداني رسمي - {notes}",
             "subtitle": "مرور منطقة جازان • قسم مرور محافظة العارضة",
             "voiceover": (
-                f"تقرير مرئي رسمي صادر عن قسم مرور محافظة العارضة يوثق الأعمال الميدانية الخاصة بـ {notes} "
-                f"بتاريخ {date_str}."
+                f"توثيق مرئي رسمي صادر عن قسم مرور محافظة العارضة بمرور منطقة جازان يستعرض الجهود والأعمال الميدانية المنفذة في {notes}. "
+                "حيث باشرت الدوريات والفرق الميدانية مهامها المعتمدة لتنظيم الحركة المرورية وتأمين سلامة مستخدمي الطريق بكفاءة عالية. "
+                "تأتي هذه الأعمال ضمن المنظومة المتكاملة للإدارة العامة للمرور لخدمة المحافظة وتعزيز السلامة المرورية."
             ),
         },
     )
@@ -860,9 +1001,13 @@ def build_official_montage(
     subtitle: str,
     date_str: str,
     department_name: str = "قسم مرور محافظة العارضة",
-    audio_mode: str = "mute",
+    audio_mode: str = "music_only",
     voiceover_text: str = "",
-    voice_name: str = "ar-SA-HamedNeural",
+    voice_name: str = "ar-KW-FahedNeural",
+    music_volume: float = 0.35,
+    custom_music_path: Optional[str] = None,
+    enable_transitions: bool = True,
+    font_scale: float = 1.35,
     photo_duration: float = 4.0,
     include_intro: bool = True,
     include_outro: bool = True,
@@ -874,8 +1019,8 @@ def build_official_montage(
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, object]:
     """
-    Assemble all uploaded videos & photos into a single high-definition official MP4 report
-    using minimal RAM/disk (safe for 50–100+ clips even on Streamlit Cloud!).
+    Assemble all uploaded videos & photos into a single Full-HD official MP4 report
+    with smooth transitions, official background music, and optional natural broadcast narration.
     """
     if not media_items:
         raise ValueError("يرجى رفع صورة واحدة أو مقطع فيديو واحد على الأقل.")
@@ -887,7 +1032,6 @@ def build_official_montage(
         if progress_callback:
             progress_callback(min(max(pct, 0.0), 1.0), msg)
 
-    # Use WORK_ROOT on real disk (NOT /tmp RAM tmpfs!) so large batches never trigger OOM!
     WORK_ROOT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="job_", dir=str(WORK_ROOT)) as tmpdir:
         tmp = Path(tmpdir)
@@ -910,6 +1054,7 @@ def build_official_montage(
                 department_name=department_name,
                 custom_logo_path=custom_logo_path,
                 is_outro=False,
+                font_scale=font_scale,
             )
             encode_still_segment(
                 ffmpeg_exe=ffmpeg_exe,
@@ -919,16 +1064,17 @@ def build_official_montage(
                 width=width,
                 height=height,
                 overlay_png=None,
+                enable_transitions=enable_transitions,
+                with_sfx=False,
             )
             if intro_png.exists():
                 intro_png.unlink()
             segments.append(intro_mp4)
             step_idx += 1
 
-        keep_orig_audio = audio_mode == "original"
+        keep_orig_audio = audio_mode in ("original", "original_with_music")
         short_dept = department_name.replace("محافظة ", "")
 
-        # Pre-render static overlay once if scene numbers are disabled
         shared_ov = None
         if not (show_scene_numbers and total_items > 1):
             shared_ov = tmp / "overlay_shared.png"
@@ -944,10 +1090,10 @@ def build_official_montage(
                 show_logo=show_logo,
                 show_lower_third=show_lower_third,
                 scene_label=None,
+                font_scale=font_scale,
             )
 
         for idx, item in enumerate(media_items, start=1):
-            # Support lazy callable or stream-on-demand to avoid holding all raw files on disk simultaneously
             if "materialize" in item and callable(item["materialize"]):
                 src_path = str(item["materialize"](tmp, idx))
             else:
@@ -976,9 +1122,12 @@ def build_official_montage(
                     show_logo=show_logo,
                     show_lower_third=show_lower_third,
                     scene_label=f"مشهد {idx} من {total_items}",
+                    font_scale=font_scale,
                 )
 
             seg_mp4 = tmp / f"seg_{idx:03d}.mp4"
+            # Add subtle transition whoosh on first scene entry (and scene transitions up to 25 scenes)
+            play_sfx = enable_transitions and (idx == 1 or total_items <= 25)
             try:
                 if kind == "video":
                     encode_video_segment(
@@ -989,6 +1138,8 @@ def build_official_montage(
                         width=width,
                         height=height,
                         keep_original_audio=keep_orig_audio,
+                        enable_transitions=enable_transitions,
+                        with_sfx=play_sfx,
                     )
                 else:
                     encode_still_segment(
@@ -999,6 +1150,8 @@ def build_official_montage(
                         width=width,
                         height=height,
                         overlay_png=str(ov_png),
+                        enable_transitions=enable_transitions,
+                        with_sfx=play_sfx,
                     )
             finally:
                 if shared_ov is None and ov_png.exists():
@@ -1026,6 +1179,7 @@ def build_official_montage(
                 department_name=department_name,
                 custom_logo_path=custom_logo_path,
                 is_outro=True,
+                font_scale=font_scale,
             )
             encode_still_segment(
                 ffmpeg_exe=ffmpeg_exe,
@@ -1035,43 +1189,44 @@ def build_official_montage(
                 width=width,
                 height=height,
                 overlay_png=None,
+                enable_transitions=enable_transitions,
+                with_sfx=enable_transitions,
             )
             if outro_png.exists():
                 outro_png.unlink()
             segments.append(outro_mp4)
             step_idx += 1
 
-        notify(0.93, "جاري دمج جميع المشاهد بدون ضغط إضافي وتجهيز الملف النهائي...")
+        notify(0.91, "جاري دمج المشاهد وتجهيز الهندسة الصوتية الرسمية...")
         concat_txt = tmp / "concat_list.txt"
-        lines = []
-        for seg in segments:
-            safe_posix = seg.resolve().as_posix().replace("'", "'\\''")
-            lines.append(f"file '{safe_posix}'")
+        lines = [f"file '{seg.resolve().as_posix().replace(chr(39), chr(39)+chr(92)+chr(39)+chr(39))}'" for seg in segments]
         concat_txt.write_text("\n".join(lines), encoding="utf-8")
 
-        need_voiceover = audio_mode == "ai_voiceover" and bool(voiceover_text.strip())
-        concat_target = str(tmp / "assembled.mp4") if need_voiceover else output_mp4_path
+        use_music = audio_mode in ("music_only", "vo_with_music", "original_with_music")
+        use_vo = audio_mode in ("vo_with_music", "vo_only") and bool(voiceover_text.strip())
+
+        active_music_file: Optional[str] = None
+        if use_music:
+            if custom_music_path and os.path.exists(custom_music_path):
+                active_music_file = custom_music_path
+            elif DEFAULT_MUSIC_PATH.exists():
+                active_music_file = str(DEFAULT_MUSIC_PATH)
+
+        need_master_mix = bool(active_music_file) or use_vo
+        concat_target = str(tmp / "assembled.mp4") if need_master_mix else output_mp4_path
 
         cmd_concat = [
-            ffmpeg_exe,
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(concat_txt),
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
+            ffmpeg_exe, "-y",
+            "-f", "concat", "-safe", "0",
+            "-i", str(concat_txt),
+            "-c", "copy",
+            "-movflags", "+faststart",
             concat_target,
         ]
         res = subprocess.run(cmd_concat, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"فشل الدمج النهائي للمشاهد:\n{res.stderr[-800:]}")
 
-        # Immediately free all segment files before optional voiceover or exit!
         for seg in segments:
             if seg.exists():
                 try:
@@ -1079,28 +1234,38 @@ def build_official_montage(
                 except Exception:
                     pass
 
+        assembled_meta = probe_media_with_ffmpeg(ffmpeg_exe, concat_target)
+        total_dur = float(assembled_meta["duration"]) or 10.0
+
         voiceover_applied = False
-        if need_voiceover:
-            notify(0.97, "جاري توليد وتركيب التعليق الصوتي الرسمي بالذكاء الاصطناعي...")
-            vo_mp3 = tmp / "voiceover.mp3"
-            if generate_arabic_voiceover(voiceover_text, str(vo_mp3), voice=voice_name):
-                delay_ms = 3600 if include_intro else 600
-                mix_voiceover_onto_video(
-                    ffmpeg_exe=ffmpeg_exe,
-                    concat_mp4=concat_target,
-                    voiceover_mp3=str(vo_mp3),
-                    final_mp4=output_mp4_path,
-                    start_delay_ms=delay_ms,
-                )
+        vo_mp3_path: Optional[str] = None
+        if use_vo:
+            notify(0.95, "جاري توليد التعليق الصوتي الإخباري السلس...")
+            candidate_vo = tmp / "voiceover.mp3"
+            if generate_arabic_voiceover(voiceover_text, str(candidate_vo), voice=voice_name):
+                vo_mp3_path = str(candidate_vo)
                 voiceover_applied = True
-            else:
-                os.replace(concat_target, output_mp4_path)
+
+        if need_master_mix:
+            notify(0.98, "جاري مزج الموسيقى الرسمية والمؤثرات الصوتية بدقة استوديو...")
+            delay_ms = 3600 if include_intro else 700
+            finalize_master_audio(
+                ffmpeg_exe=ffmpeg_exe,
+                concat_mp4=concat_target,
+                final_mp4=output_mp4_path,
+                total_duration=total_dur,
+                music_path=active_music_file,
+                music_volume=music_volume,
+                voiceover_mp3=vo_mp3_path,
+                start_delay_ms=delay_ms,
+            )
 
         final_meta = probe_media_with_ffmpeg(ffmpeg_exe, output_mp4_path)
-        notify(1.0, "اكتمل تجهيز الفيديو الرسمي بنجاح!")
+        notify(1.0, "اكتمل تجهيز التقرير المرئي الرسمي بنجاح!")
         return {
             "duration": final_meta["duration"],
             "voiceover_applied": voiceover_applied,
+            "music_applied": bool(active_music_file),
             "width": width,
             "height": height,
             "scenes_count": total_items,
