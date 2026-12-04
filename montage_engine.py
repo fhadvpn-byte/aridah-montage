@@ -860,24 +860,36 @@ def encode_video_segment(
         raise RuntimeError(f"فشل معالجة مقطع الفيديو:\n{res.stderr[-900:]}")
 
 
-async def _synthesize_edge_tts(text: str, out_mp3: str, voice: str = "ar-KW-FahedNeural") -> None:
+async def _synthesize_edge_tts(
+    text: str, out_mp3: str, voice: str = "ar-KW-FahedNeural", speech_rate: str = "+0%"
+) -> None:
     import edge_tts
 
-    # Keep rate="+0%" (native neural speed) to prevent time-stretching choppiness!
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate="+0%")
+    communicate = edge_tts.Communicate(text=text, voice=voice, rate=speech_rate)
     await communicate.save(out_mp3)
 
 
-def generate_arabic_voiceover(text: str, out_mp3: str, voice: str = "ar-KW-FahedNeural") -> bool:
-    """Generate natural smooth Gulf/Saudi Arabic broadcast voiceover via edge-tts."""
+def generate_arabic_voiceover(
+    text: str,
+    out_mp3: str,
+    voice: str = "ar-KW-FahedNeural",
+    speech_rate: str = "+0%",
+) -> bool:
+    """Generate natural smooth Gulf/Saudi Arabic broadcast voiceover safely in any Streamlit thread."""
     cleaned = clean_tts_arabic_script(text)
     if not cleaned:
         return False
+    loop = asyncio.new_event_loop()
     try:
-        asyncio.run(_synthesize_edge_tts(cleaned, out_mp3, voice=voice))
-        return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 1000
+        loop.run_until_complete(_synthesize_edge_tts(cleaned, out_mp3, voice=voice, speech_rate=speech_rate))
+        return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 800
     except Exception:
         return False
+    finally:
+        try:
+            loop.close()
+        except Exception:
+            pass
 
 
 def finalize_master_audio(
@@ -1079,6 +1091,8 @@ def build_official_montage(
     audio_mode: str = "music_only",
     voiceover_text: str = "",
     voice_name: str = "ar-KW-FahedNeural",
+    speech_rate: str = "+0%",
+    pregenerated_vo_path: Optional[str] = None,
     music_volume: float = 0.35,
     custom_music_path: Optional[str] = None,
     enable_transitions: bool = True,
@@ -1315,11 +1329,15 @@ def build_official_montage(
         voiceover_applied = False
         vo_mp3_path: Optional[str] = None
         if use_vo:
-            notify(0.95, "جاري توليد التعليق الصوتي الإخباري السلس...")
-            candidate_vo = tmp / "voiceover.mp3"
-            if generate_arabic_voiceover(voiceover_text, str(candidate_vo), voice=voice_name):
-                vo_mp3_path = str(candidate_vo)
+            if pregenerated_vo_path and os.path.exists(pregenerated_vo_path) and os.path.getsize(pregenerated_vo_path) > 800:
+                vo_mp3_path = pregenerated_vo_path
                 voiceover_applied = True
+            else:
+                notify(0.95, "جاري توليد التعليق الصوتي الإخباري السلس...")
+                candidate_vo = tmp / "voiceover.mp3"
+                if generate_arabic_voiceover(voiceover_text, str(candidate_vo), voice=voice_name, speech_rate=speech_rate):
+                    vo_mp3_path = str(candidate_vo)
+                    voiceover_applied = True
 
         if need_master_mix:
             notify(0.98, "جاري مزج الموسيقى الرسمية والمؤثرات الصوتية بدقة استوديو...")

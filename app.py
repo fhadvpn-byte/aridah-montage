@@ -11,6 +11,7 @@ from montage_engine import (
     DEFAULT_MUSIC_PATH,
     WORK_ROOT,
     build_official_montage,
+    generate_arabic_voiceover,
     generate_smart_official_copy,
 )
 
@@ -21,7 +22,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Full RTL Official Styling + LARGE Clear Inputs & Textareas!
 st.markdown(
     """
     <style>
@@ -64,7 +64,6 @@ st.markdown(
         margin-bottom: 14px;
         font-size: 1.12rem;
     }
-    /* Make all text boxes and script editors LARGE, bold, and easy to read! */
     textarea, input[type="text"] {
         font-family: 'Cairo', sans-serif !important;
         font-size: 1.22rem !important;
@@ -123,6 +122,21 @@ if "voiceover_script" not in st.session_state:
     )
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
+
+VOICES_CATALOG = {
+    "فهد — مذيع وثائقي فخم وسلس جداً (موصى به)": "ar-KW-FahedNeural",
+    "عبدالله — مذيع إخباري رسمي رزين": "ar-OM-AbdullahNeural",
+    "حامد — مذيع رسمي سعودي": "ar-SA-HamedNeural",
+    "معاذ — مذيع تقارير تلفزيونية واضح": "ar-QA-MoazNeural",
+    "حمدان — مذيع إعلامي هادئ": "ar-AE-HamdanNeural",
+    "زارية — معلقة إخبارية رسمية": "ar-SA-ZariyahNeural",
+}
+
+SPEECH_RATES = {
+    "طبيعي متزن (موصى به)": "+0%",
+    "هادئ ورزين (-6%)": "-6%",
+    "حيوي وسريع (+6%)": "+6%",
+}
 
 with st.sidebar:
     st.markdown("### ⚙️ إعدادات الهوية والإخراج")
@@ -236,8 +250,8 @@ with c_txt1:
 with c_txt2:
     subtitle_val = st.text_input("النص الفرعي أسفل الشريط الرسمي", key="report_subtitle")
 
-# Step 2: Music, Sound Effects & Optional Natural Broadcast Voiceover
-st.markdown('<div class="section-card"><b>2️⃣ الموسيقى الرسمية والمؤثرات والتعليق الصوتي</b></div>', unsafe_allow_html=True)
+# Step 2: Music, Sound Effects & Broadcast Voiceover with Instant Voice Preview!
+st.markdown('<div class="section-card"><b>2️⃣ الموسيقى الرسمية والمؤثرات وتجربة صوت المذيع</b></div>', unsafe_allow_html=True)
 
 audio_choice = st.radio(
     "اختر نمط الإخراج الصوتي للتقرير الرسمي",
@@ -271,7 +285,7 @@ if audio_mode in ("music_only", "vo_with_music", "original_with_music"):
         music_vol_pct = st.slider("مستوى صوت الموسيقى الرسمية (%)", min_value=10, max_value=80, value=38, step=2)
         music_vol = music_vol_pct / 100.0
         if DEFAULT_MUSIC_PATH.exists():
-            st.caption("🎼 الموسيقى الرسمية المدمجة جاهزة (يمكنك معاينتها أو رفع ملف خاص):")
+            st.caption("🎼 استماع للموسيقى الرسمية المدمجة:")
             st.audio(str(DEFAULT_MUSIC_PATH))
     with m_col2:
         uploaded_music = st.file_uploader(
@@ -288,32 +302,55 @@ if audio_mode in ("music_only", "vo_with_music", "original_with_music"):
             st.success(f"تم تفعيل الملف الصوتي المرفوع: {uploaded_music.name}")
 
 voice_name = "ar-KW-FahedNeural"
+speech_rate_val = "+0%"
+approved_vo_path = None
+
 if audio_mode in ("vo_with_music", "vo_only"):
-    v_col1, v_col2 = st.columns([3, 1])
+    v_col1, v_col2 = st.columns([3, 2])
     with v_col1:
-        st.text_area(
+        script_val = st.text_area(
             "نص التعليق الإخباري الرسمي (بخط كبير وواضح — يمكنك التعديل أو الإضافة بحرية)",
             key="voiceover_script",
-            height=165,
+            height=175,
         )
     with v_col2:
         voice_label = st.selectbox(
-            "صوت المذيع الإخباري",
-            options=[
-                "فهد — مذيع وثائقي فخم وسلس جداً (موصى به)",
-                "عبدالله — مذيع إخباري رسمي رزين",
-                "حامد — مذيع رسمي سعودي",
-                "زارية — معلقة إخبارية رسمية",
-            ],
+            "اختر صوت المذيع الإخباري",
+            options=list(VOICES_CATALOG.keys()),
         )
-        if "فهد" in voice_label:
-            voice_name = "ar-KW-FahedNeural"
-        elif "عبدالله" in voice_label:
-            voice_name = "ar-OM-AbdullahNeural"
-        elif "حامد" in voice_label:
-            voice_name = "ar-SA-HamedNeural"
-        else:
-            voice_name = "ar-SA-ZariyahNeural"
+        voice_name = VOICES_CATALOG[voice_label]
+
+        rate_label = st.selectbox(
+            "سرعة ونبرة الإلقاء",
+            options=list(SPEECH_RATES.keys()),
+        )
+        speech_rate_val = SPEECH_RATES[rate_label]
+
+        current_sig = hashlib.md5(f"{voice_name}|{speech_rate_val}|{script_val}".encode("utf-8")).hexdigest()[:12]
+        preview_dir = WORK_ROOT / "vo_previews"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        preview_mp3 = preview_dir / f"vo_preview_{current_sig}.mp3"
+
+        just_clicked_preview = False
+        if st.button("🔊 سماع وتجربة صوت المذيع الآن قبل الاعتماد", use_container_width=True):
+            with st.spinner("جاري تحضير صوت المذيع للمعاينة..."):
+                ok = generate_arabic_voiceover(
+                    text=script_val,
+                    out_mp3=str(preview_mp3),
+                    voice=voice_name,
+                    speech_rate=speech_rate_val,
+                )
+                if ok:
+                    st.session_state["last_vo_preview_sig"] = current_sig
+                    st.session_state["last_vo_preview_path"] = str(preview_mp3)
+                    just_clicked_preview = True
+                else:
+                    st.error("تعذر توليد الصوت حالياً — تأكد من وجود نص مكتوب واتصال الجهاز بالإنترنت.")
+
+        if preview_mp3.exists() and preview_mp3.stat().st_size > 800:
+            approved_vo_path = str(preview_mp3)
+            st.success(f"🎧 عينة صوت ({voice_label.split('—')[0].strip()}) جاهزة — سيُعتمد هذا التسجيل في الفيديو:")
+            st.audio(str(preview_mp3), format="audio/mp3", autoplay=just_clicked_preview)
 
 # Step 3: Upload Videos & Photos
 st.markdown(
@@ -423,6 +460,8 @@ if st.button("🎬 بدء المونتاج الرسمي بالموسيقى وا�
             audio_mode=audio_mode,
             voiceover_text=st.session_state.get("voiceover_script", ""),
             voice_name=voice_name,
+            speech_rate=speech_rate_val,
+            pregenerated_vo_path=approved_vo_path,
             music_volume=music_vol,
             custom_music_path=custom_music_path,
             enable_transitions=enable_transitions,
