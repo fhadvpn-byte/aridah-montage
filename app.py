@@ -41,20 +41,20 @@ st.markdown(
     .studio-header {
         border: 2px solid #c5a059;
         border-radius: 16px;
-        padding: 18px 24px;
+        padding: 20px 26px;
         color: #ffffff;
-        margin-bottom: 16px;
+        margin-bottom: 18px;
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
     }
     .studio-header h1 {
         color: #ffffff !important;
-        font-size: 1.6rem !important;
+        font-size: 1.65rem !important;
         font-weight: 800 !important;
-        margin: 0 0 4px 0 !important;
+        margin: 0 0 6px 0 !important;
     }
     .studio-header p {
         color: #f3d899 !important;
-        font-size: 1.0rem !important;
+        font-size: 1.02rem !important;
         margin: 0 !important;
         font-weight: 700;
     }
@@ -63,8 +63,8 @@ st.markdown(
         border: 1px solid #dce5df;
         border-right: 6px solid #0b4f32;
         border-radius: 12px;
-        padding: 12px 18px;
-        margin-bottom: 12px;
+        padding: 13px 18px;
+        margin-bottom: 14px;
         font-size: 1.12rem;
     }
     textarea, input[type="text"] {
@@ -105,7 +105,7 @@ st.markdown(
 today_str = datetime.date.today().strftime("%Y/%m/%d")
 
 IDENTITY_PRESETS = {
-    "🚓 رسمي — قسم مرور العارضة": {
+    "🚓 الهوية الرسمية — قسم مرور العارضة": {
         "mode": "traffic",
         "theme": "emerald",
         "banner_bg": "linear-gradient(135deg, #083d25 0%, #0d5c3a 100%)",
@@ -125,7 +125,7 @@ IDENTITY_PRESETS = {
             "وشملت المهام انتشار الدوريات الرسمية في المحاور والمداخل الرئيسية لضمان انسيابية السير وسلامة مستخدمي الطريق."
         ),
     },
-    "⚽ رياضي — مباريات وكرة قدم (بدون شعار وترويسة المرور)": {
+    "⚽ تغطية رياضية — مباريات وبطولات كرة قدم": {
         "mode": "sports",
         "theme": "stadium_navy",
         "banner_bg": "linear-gradient(135deg, #0b1d3a 0%, #163a70 100%)",
@@ -146,7 +146,7 @@ IDENTITY_PRESETS = {
             "مع تمنياتنا لكم بمشاهدة ممتعة."
         ),
     },
-    "🎬 حر — قناة خاصة أو مناسبات عامة (تحكم كامل بكل النصوص)": {
+    "🎬 إنتاج إعلامي حر — قناة خاصة / مناسبات عامة": {
         "mode": "media",
         "theme": "charcoal_gold",
         "banner_bg": "linear-gradient(135deg, #16191f 0%, #2b313d 100%)",
@@ -188,14 +188,46 @@ def apply_identity_preset() -> None:
 
 
 if "identity_preset_choice" not in st.session_state:
-    st.session_state["identity_preset_choice"] = "🚓 رسمي — قسم مرور العارضة"
+    st.session_state["identity_preset_choice"] = "🚓 الهوية الرسمية — قسم مرور العارضة"
     apply_identity_preset()
+
+if "report_date_val" not in st.session_state:
+    st.session_state["report_date_val"] = today_str
+
+
+def handle_generate_copy() -> None:
+    """Callback executed safely BEFORE widgets instantiate so Streamlit never raises StreamlitWidgetAlreadyInstantiatedError!"""
+    active_p = IDENTITY_PRESETS[st.session_state["identity_preset_choice"]]
+    m_sel = st.session_state.get("selected_mission_key", "تغطية خاصة")
+    if m_sel == "✍️ كتابة مسمى نوع مخصص بحرية":
+        eff_m = st.session_state.get("custom_mission_key", "تغطية خاصة")
+    else:
+        eff_m = m_sel
+    notes = st.session_state.get("quick_notes_key", "")
+    r_date = st.session_state.get("report_date_val", today_str)
+    ent = st.session_state.get("dept_name", "")
+
+    gen = generate_smart_official_copy(
+        mission_type=eff_m,
+        raw_notes=notes,
+        date_str=r_date,
+        entity_name=ent,
+        identity_mode=active_p["mode"],
+    )
+    st.session_state["report_title"] = gen["title"]
+    st.session_state["report_subtitle"] = gen["subtitle"]
+    st.session_state["voiceover_script"] = gen["voiceover"]
+
+
+def handle_clear_vo() -> None:
+    """Callback to clear the voiceover script cleanly before widget instantiation."""
+    st.session_state["voiceover_script"] = ""
+
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 
-# 100% Free Built-in Voices — ZERO API keys needed!
 VOICES_CATALOG = {
-    "عبدالله — مذيع واستوديو إذاعي طبيعي صافي (بدون مفتاح)": "ar-OM-AbdullahNeural",
+    "عبدالله — مذيع واستوديو إذاعي طبيعي صافي (موصى به)": "ar-OM-AbdullahNeural",
     "فهد — مذيع وثائقي خليجي فخم وسلس": "ar-KW-FahedNeural",
     "معاذ — معلق ومراسل تلفزيوني واضح وحيوي": "ar-QA-MoazNeural",
     "حامد — مذيع رسمي سعودي": "ar-SA-HamedNeural",
@@ -217,93 +249,32 @@ THEME_LABELS = {
 }
 REVERSE_THEME_LABELS = {v: k for k, v in THEME_LABELS.items()}
 
-active_preset = IDENTITY_PRESETS[st.session_state["identity_preset_choice"]]
-identity_mode = active_preset["mode"]
-
-# Dynamic Top Banner
-header_sub_display = " • ".join([x for x in [st.session_state.get("hdr_line1", ""), st.session_state.get("hdr_line2", "")] if x.strip()]) or "استوديو المونتاج المرئي الاحترافي"
-header_main_display = st.session_state.get("dept_name", "") or "منظومة المونتاج والتوثيق المرئي"
-st.markdown(
-    f"""
-    <div class="studio-header" style="background: {active_preset['banner_bg']};">
-        <p>{header_sub_display}</p>
-        <h1>🎬 استوديو المونتاج الاحترافي — {header_main_display}</h1>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
 # ==============================================================================
-# STEP 1 (FRONT & CENTER!): Identity Mode + Editable Headers & Titles!
+# RIGHT SIDEBAR: Restored Exact Identity Switcher & Header Editors (ZERO API Key!)
 # ==============================================================================
-st.markdown('<div class="section-card"><b>1️⃣ اختر هوية الفيديو وعدّل الترويسات والعناوين بحرية كاملة</b></div>', unsafe_allow_html=True)
-
-st.radio(
-    "اختر قالب الفيديو (عند اختيار رياضي أو حر تختفي وزارة الداخلية ومرور العارضة فوراً):",
-    options=list(IDENTITY_PRESETS.keys()),
-    key="identity_preset_choice",
-    on_change=apply_identity_preset,
-    horizontal=True,
-)
-
-active_preset = IDENTITY_PRESETS[st.session_state["identity_preset_choice"]]
-identity_mode = active_preset["mode"]
-
-id_col1, id_col2, id_col3 = st.columns(3)
-with id_col1:
-    dept_name = st.text_input("اسم الجهة / القناة / الممنتج (في الشارة)", key="dept_name")
-with id_col2:
-    corner_label = st.text_input("الاسم في الزاوية العلوية للفيديو", key="corner_label")
-with id_col3:
-    report_date = st.text_input("التاريخ الظاهر (امسحه لإخفائه)", value=today_str)
-
-hdr_col1, hdr_col2 = st.columns(2)
-with hdr_col1:
-    hdr_line1 = st.text_input("السطر العلوي الأول في البداية (عدّله أو امسحه تماماً)", key="hdr_line1")
-with hdr_col2:
-    hdr_line2 = st.text_input("السطر العلوي الثاني في البداية (عدّله أو امسحه تماماً)", key="hdr_line2")
-
-c_txt1, c_txt2 = st.columns([3, 2])
-with c_txt1:
-    title_val = st.text_input("العنوان الرئيسي الكبير في البداية والشريط السفلي", key="report_title")
-with c_txt2:
-    subtitle_val = st.text_input("النص الفرعي أسفل الشريط السفلي", key="report_subtitle")
-
-with st.expander("✨ مساعدة اختيارية: توليد عناوين ونص تلقائياً أو تعديل عبارات شاشة الخاتمة"):
-    g_col1, g_col2, g_col3 = st.columns([1, 2, 1])
-    with g_col1:
-        custom_cat = st.text_input(
-            "مسمى أو نوع التغطية (اكتب ما تريد)",
-            value="تغطية كروية" if identity_mode == "sports" else ("تغطية خاصة" if identity_mode == "media" else "تقرير ميداني"),
-        )
-    with g_col2:
-        quick_notes = st.text_input("موضوع الفيديو لتوليد صياغة جاهزة", placeholder="مثال: مباراة الرعد والبرق بملعب المقطابة")
-    with g_col3:
-        st.write("")
-        if st.button("✨ صياغة تلقائية", use_container_width=True):
-            gen = generate_smart_official_copy(
-                mission_type=custom_cat,
-                raw_notes=quick_notes,
-                date_str=report_date,
-                entity_name=dept_name,
-                identity_mode=identity_mode,
-            )
-            st.session_state.report_title = gen["title"]
-            st.session_state.report_subtitle = gen["subtitle"]
-            st.session_state.voiceover_script = gen["voiceover"]
-            st.rerun()
-
-    o_col1, o_col2, o_col3 = st.columns(3)
-    with o_col1:
-        outro_main = st.text_input("عبارة الخاتمة الرئيسية", key="outro_main")
-    with o_col2:
-        outro_sub = st.text_input("عبارة الخاتمة الفرعية (اسم المعد / الممنتج)", key="outro_sub")
-    with o_col3:
-        outro_motto = st.text_input("عبارة ختامية سفلية (اختياري)", key="outro_motto")
-
-# Sidebar: Visual & Logo Options (Clean — ZERO API Key prompts!)
 with st.sidebar:
-    st.markdown("### ⚙️ إعدادات الشكل والشعار والمقاس")
+    st.markdown("### 🎭 1. اختر هوية الفيديو (تبديل فوري)")
+    selected_preset_name = st.radio(
+        "نوع الهوية (يحذف ترويسة المرور فوراً عند اختيار رياضة أو إنتاج حر)",
+        options=list(IDENTITY_PRESETS.keys()),
+        key="identity_preset_choice",
+        on_change=apply_identity_preset,
+    )
+    active_preset = IDENTITY_PRESETS[selected_preset_name]
+    identity_mode = active_preset["mode"]
+
+    with st.expander("✏️ تعديل نصوص الترويسة والديباجة والخاتمة بحرية", expanded=(identity_mode != "traffic")):
+        st.caption("يمكنك تعديل أي سطر أو مسحه تماماً ليختفي من الفيديو:")
+        hdr_line1 = st.text_input("السطر العلوي الأول (شاشة البداية)", key="hdr_line1")
+        hdr_line2 = st.text_input("السطر العلوي الثاني (شاشة البداية)", key="hdr_line2")
+        dept_name = st.text_input("اسم الجهة / القناة / الممنتج (في الشارة الذهبية)", key="dept_name")
+        corner_label = st.text_input("الاسم المختصر في الزاوية العلوية طوال الفيديو", key="corner_label")
+        outro_main = st.text_input("عبارة الخاتمة الرئيسية", key="outro_main")
+        outro_sub = st.text_input("عبارة الخاتمة الفرعية (مثل اسم المعد/الممنتج)", key="outro_sub")
+        outro_motto = st.text_input("شعار ختامي أسفل الخاتمة (اختياري)", key="outro_motto")
+
+    report_date = st.text_input("التاريخ الظاهر على الفيديو (امسحه لإخفائه)", key="report_date_val")
+
     current_theme_label = REVERSE_THEME_LABELS.get(st.session_state.get("theme_choice", "emerald"), "أخضر رسمي وذهبي")
     chosen_theme_label = st.selectbox(
         "🎨 ثيم ألوان الفيديو والشريط السفلي",
@@ -312,7 +283,7 @@ with st.sidebar:
     )
     theme_key = THEME_LABELS[chosen_theme_label]
 
-    st.markdown("#### 🛡️ الشعار على الفيديو")
+    st.markdown("#### 🛡️ الشعار في الزاوية والبداية")
     saved_traffic_logo = None
     for candidate in ("traffic_logo.png", "traffic_logo.jpg", "traffic_logo.jpeg", "logo.png", "logo.jpeg"):
         p = BASE_DIR / candidate
@@ -323,9 +294,9 @@ with st.sidebar:
     if identity_mode == "traffic":
         logo_mode_options = ["شعار المرور المحفوظ", "رفع شعار آخر", "بدون شعار"]
     else:
-        logo_mode_options = ["شعار نصي أنيق (بدون شعار المرور)", "رفع شعار خاص للقناة أو البطولة", "بدون شعار"]
+        logo_mode_options = ["شعار نصي/رياضي أنيق (بدون شعار المرور)", "رفع شعار خاص للقناة أو البطولة", "بدون شعار"]
 
-    logo_mode = st.radio("خيار الشعار", options=logo_mode_options, index=0)
+    logo_mode = st.radio("خيار الشعار لهذا الفيديو", options=logo_mode_options, index=0)
 
     active_logo_path = None
     use_saved_traffic = False
@@ -336,7 +307,7 @@ with st.sidebar:
     elif logo_mode == "شعار المرور المحفوظ":
         use_saved_traffic = True
         active_logo_path = saved_traffic_logo
-        up_tr = st.file_uploader("تحديث شعار المرور (اختياري)", type=["png", "jpg", "jpeg", "webp"], key="tr_logo_up")
+        up_tr = st.file_uploader("تحديث شعار المرور المحفوظ (اختياري)", type=["png", "jpg", "jpeg", "webp"], key="tr_logo_up")
         if up_tr is not None:
             t_path = BASE_DIR / "traffic_logo.png"
             t_path.write_bytes(up_tr.getbuffer())
@@ -348,7 +319,7 @@ with st.sidebar:
             c_path.parent.mkdir(parents=True, exist_ok=True)
             c_path.write_bytes(up_custom.getbuffer())
             active_logo_path = str(c_path)
-            st.success("تم تفعيل الشعار الخاص")
+            st.success("تم تفعيل الشعار المرفوع لهذا الفيديو")
     else:
         col_em1, col_em2 = st.columns(2)
         with col_em1:
@@ -356,7 +327,7 @@ with st.sidebar:
         with col_em2:
             st.text_input("كلمة الشعار 2", key="emblem_sub")
 
-    st.markdown("#### 📐 مقاس التصدير")
+    st.markdown("#### 📐 المقاس والعناصر")
     orientation_label = st.radio(
         "مقاس الفيديو النهائي",
         options=[
@@ -375,17 +346,86 @@ with st.sidebar:
     font_scale = {"متوسط": 1.10, "كبير وواضح (موصى به)": 1.35, "ضخم جداً للجوال": 1.52}[font_size_choice]
 
     photo_sec = st.slider("مدة عرض كل صورة ثابتة (بالثواني)", min_value=2, max_value=10, value=4)
-    enable_transitions = st.checkbox("تفعيل المؤثرات الانتقالية البصرية والصوتية", value=True)
+    enable_transitions = st.checkbox("تفعيل المؤثرات البصرية والصوتية الانتقالية", value=True)
     dedup_enabled = st.checkbox("استبعاد النسخ المكررة (- Copy) تلقائياً", value=True)
     include_intro = st.checkbox("إضافة شاشة بداية (3.5 ثانية)", value=True)
     include_outro = st.checkbox("إضافة شاشة خاتمة (3 ثوانٍ)", value=True)
     show_lower_third = st.checkbox("إظهار الشريط السفلي بالعنوان", value=True)
-    show_scene_numbers = st.checkbox("ترقيم المشاهد تلقائياً", value=(identity_mode == "traffic"))
+    show_scene_numbers = st.checkbox("ترقيم المشاهد تلقائياً (مشهد 1 من ...)", value=(identity_mode == "traffic"))
+
+# Dynamic Top Banner
+header_sub_display = " • ".join([x for x in [st.session_state.get("hdr_line1", ""), st.session_state.get("hdr_line2", "")] if x.strip()]) or "استوديو المونتاج المرئي الاحترافي"
+header_main_display = st.session_state.get("dept_name", "") or "منظومة المونتاج والتوثيق المرئي"
+st.markdown(
+    f"""
+    <div class="studio-header" style="background: {active_preset['banner_bg']};">
+        <p>{header_sub_display}</p>
+        <h1>🎬 استوديو المونتاج الاحترافي — {header_main_display}</h1>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 # ==============================================================================
-# STEP 2: Write Any Custom Text for the Announcer to Read + Music (ZERO API Keys!)
+# MAIN STEP 1: Topic & Titles (Callback-safe — ZERO state errors!)
 # ==============================================================================
-st.markdown('<div class="section-card"><b>2️⃣ كتابة النص ليقرأه المذيع بالصوت + الموسيقى والمؤثرات (مجاناً وبدون أي مفتاح)</b></div>', unsafe_allow_html=True)
+st.markdown('<div class="section-card"><b>1️⃣ موضوع الفيديو والعناوين (قابلة للتعديل الكامل لأي مجال)</b></div>', unsafe_allow_html=True)
+
+if identity_mode == "sports":
+    mission_options = [
+        "تغطية مباراة أو بطولة كرة قدم",
+        "ملخص أهداف ولقطات كروية",
+        "مونتاج إعلامي حر",
+        "✍️ كتابة مسمى نوع مخصص بحرية",
+    ]
+elif identity_mode == "media":
+    mission_options = [
+        "مونتاج إعلامي حر",
+        "تغطية حفل أو مناسبة",
+        "تغطية مباراة أو بطولة كرة قدم",
+        "✍️ كتابة مسمى نوع مخصص بحرية",
+    ]
+else:
+    mission_options = [
+        "تغطية مشاركة مرورية في فعالية أو افتتاح رسمي",
+        "حملة ميدانية مرورية",
+        "تنظيم وتسهيل حركة السير",
+        "مباشرة حادث مروري",
+        "رصد وضبط مخالفات",
+        "تغطية مباراة أو بطولة كرة قدم",
+        "مونتاج إعلامي حر",
+        "✍️ كتابة مسمى نوع مخصص بحرية",
+    ]
+
+col_m1, col_m2 = st.columns([1, 2])
+with col_m1:
+    selected_mission = st.selectbox("نوع التغطية أو المونتاج", options=mission_options, key="selected_mission_key")
+    if selected_mission == "✍️ كتابة مسمى نوع مخصص بحرية":
+        st.text_input("اكتب نوع المونتاج المخصص", value="تغطية خاصة", key="custom_mission_key")
+
+with col_m2:
+    placeholder_txt = (
+        "مثال: بطولة ملعب المقطابة - الجيل الأول والجيل الثاني - مونتاج فهد أبو عقيلة"
+        if identity_mode == "sports"
+        else "مثال: حفل افتتاح منتزه مطل العارضة"
+    )
+    st.text_input("اكتب تفاصيل الموضوع أو المباراة أو المناسبة", placeholder=placeholder_txt, key="quick_notes_key")
+
+st.button(
+    "✨ توليد العناوين ونص التعليق تلقائياً حسب الهوية المختارة",
+    on_click=handle_generate_copy,
+)
+
+c_txt1, c_txt2 = st.columns([3, 2])
+with c_txt1:
+    title_val = st.text_input("العنوان الرئيسي الكبير في البداية والشريط السفلي (حر التعديل)", key="report_title")
+with c_txt2:
+    subtitle_val = st.text_input("النص الفرعي أسفل الشريط (حر التعديل)", key="report_subtitle")
+
+# ==============================================================================
+# MAIN STEP 2: Write Custom Text for Announcer + Music (ZERO API Keys!)
+# ==============================================================================
+st.markdown('<div class="section-card"><b>2️⃣ كتابة النص ليقرأه المذيع بالصوت + الموسيقى والمؤثرات</b></div>', unsafe_allow_html=True)
 
 audio_choice = st.radio(
     "اختر نمط الصوت في الفيديو:",
@@ -427,21 +467,19 @@ if audio_mode in ("vo_with_music", "vo_only"):
         with top_bar_c1:
             st.markdown("**✍️ اكتب هنا أي نص تريده وسيقرأه المذيع بالصوت (كل سطر جديد يأخذ فيه نفساً طبيعياً):**")
         with top_bar_c2:
-            if st.button("🧹 مسح النص للكتابة من الصفر", use_container_width=True):
-                st.session_state["voiceover_script"] = ""
-                st.rerun()
+            st.button("🧹 مسح النص للكتابة من الصفر", on_click=handle_clear_vo, use_container_width=True)
 
         script_val = st.text_area(
             "مربع كتابة نص التعليق الصوتي",
             key="voiceover_script",
             height=180,
             label_visibility="collapsed",
-            placeholder="اكتب هنا النص الذي تريد من المذيع قراءته بالصوت... مثال:\nبسم الله الرحمن الرحيم\nنحييكم من ملعب المقطابة في تغطية خاصة لمباراة الرعد والبرق\nتصوير ومونتاج فهد أبو عقيلة",
+            placeholder="اكتب هنا النص الذي تريد من المذيع قراءته بالصوت...",
         )
 
     with v_col2:
         voice_label = st.selectbox(
-            "🎙️ اختر صوت المذيع (جميع الأصوات مجانية بدون مفتاح)",
+            "🎙️ اختر صوت المذيع",
             options=list(VOICES_CATALOG.keys()),
             index=0,
         )
@@ -462,7 +500,7 @@ if audio_mode in ("vo_with_music", "vo_only"):
         just_clicked_preview = False
         if st.button("🔊 اضغط هنا لسماع قراءة النص بصوت المذيع الآن", type="primary", use_container_width=True):
             if not script_val.strip():
-                st.warning("اكتب النص أولاً في المربع على اليمين ثم اضغط سماع الصوت.")
+                st.warning("اكتب النص أولاً في المربع ثم اضغط سماع الصوت.")
             else:
                 with st.spinner("جاري قراءة النص المكتوب بصوت المذيع..."):
                     ok = generate_arabic_voiceover(
@@ -521,7 +559,7 @@ if audio_mode in ("music_only", "vo_with_music", "original_with_music", "custom_
                 st.success(f"تم تفعيل الملف الصوتي: {uploaded_music.name}")
 
 # ==============================================================================
-# STEP 3: Upload Videos & Photos
+# MAIN STEP 3: Upload Videos & Photos
 # ==============================================================================
 st.markdown(
     '<div class="section-card"><b>3️⃣ رفع مقاطع الفيديو والصور (بكامل جودتها ومدتها 100%)</b></div>',
@@ -572,7 +610,7 @@ if uploaded_media:
     ordered_uploads = [labels_map[k] for k in selected_order]
 
 # ==============================================================================
-# STEP 4: Render & Download
+# MAIN STEP 4: Render & Download
 # ==============================================================================
 st.markdown('<div class="section-card"><b>4️⃣ بدء المونتاج والتحميل المباشر بجودة Full HD</b></div>', unsafe_allow_html=True)
 
