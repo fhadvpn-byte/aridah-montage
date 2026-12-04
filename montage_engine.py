@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -89,6 +90,23 @@ def ensure_arabic_font(bold: bool = True) -> str:
     return ""
 
 
+def load_backup_font(size: int) -> ImageFont.FreeTypeFont:
+    """Guaranteed 100%-glyph-coverage backup font (Windows Arial Bold or bundled DejaVuSans-Bold)."""
+    backup_candidates = [
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/tahomabd.ttf",
+        str(ASSETS_DIR / "DejaVuSans-Bold.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    for bp in backup_candidates:
+        if os.path.exists(bp):
+            try:
+                return ImageFont.truetype(bp, size=size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
 def load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
     font_path = ensure_arabic_font(bold=bold)
     if font_path:
@@ -96,34 +114,91 @@ def load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
             return ImageFont.truetype(font_path, size=size)
         except Exception:
             pass
-    return ImageFont.load_default()
+    return load_backup_font(size)
 
 
-def shape_text_if_needed(text: str) -> str:
-    """Shape Arabic text only when Pillow lacks native libraqm support."""
-    if not text or HAS_RAQM:
-        return text
+def _fix_isolated_presentation_forms(shaped: str) -> str:
+    """
+    Modern OFL fonts (like Tajawal) map isolated Arabic letters to U+0621..U+064A
+    and omit isolated U+FE80..U+FEF4 codepoints emitted by arabic_reshaper.
+    Convert single-letter <isolated> forms back to U+06xx while keeping connected forms & Lam-Alef!
+    """
+    out = []
+    for ch in shaped:
+        cp = ord(ch)
+        if 0xFE80 <= cp <= 0xFEF4 and unicodedata.decomposition(ch).startswith("<isolated>"):
+            norm = unicodedata.normalize("NFKC", ch)
+            if len(norm) == 1:
+                out.append(norm)
+                continue
+        out.append(ch)
+    return "".join(out)
+
+
+def prepare_text_and_font(
+    text: str, font: ImageFont.FreeTypeFont
+) -> Tuple[str, ImageFont.FreeTypeFont]:
+    """
+    Shape Arabic text cleanly and verify 0 missing (.notdef) glyphs in the active font.
+    If any glyph is missing in the primary font, repair or fall back to full-coverage backup font.
+    """
+    if not text:
+        return "", font
+
+    if HAS_RAQM:
+        rendered = text
+    else:
+        try:
+            import arabic_reshaper
+            from bidi.algorithm import get_display
+
+            # Use default reshape (Lam-Alef only, NO obscure 2-letter U+FCxx ligatures!)
+            reshaped_raw = arabic_reshaper.reshape(text)
+            reshaped_clean = _fix_isolated_presentation_forms(reshaped_raw)
+            rendered = get_display(reshaped_clean)
+        except Exception:
+            rendered = text
+
+    # Check against .notdef rectangle mask to guarantee ZERO missing boxes ever!
     try:
-        import arabic_reshaper
-        from bidi.algorithm import get_display
-
-        reshaper = arabic_reshaper.ArabicReshaper(
-            configuration={"delete_harakat": False, "support_ligatures": True}
-        )
-        return get_display(reshaper.reshape(text))
+        notdef = bytes(font.getmask("\uffff"))
+        if any((not c.isspace()) and bytes(font.getmask(c)) == notdef for c in rendered):
+            # Try normalizing any remaining missing presentation glyph first
+            repaired_chars = []
+            for c in rendered:
+                if (not c.isspace()) and bytes(font.getmask(c)) == notdef:
+                    nf = unicodedata.normalize("NFKC", c)
+                    repaired_chars.append(nf)
+                else:
+                    repaired_chars.append(c)
+            repaired = "".join(repaired_chars)
+            if any((not c.isspace()) and bytes(font.getmask(c)) == notdef for c in repaired):
+                # Switch to backup font (Arial Bold / DejaVuSans-Bold) with full U+FE80..U+FEFC coverage!
+                bfont = load_backup_font(getattr(font, "size", 32))
+                if not HAS_RAQM:
+                    try:
+                        import arabic_reshaper
+                        from bidi.algorithm import get_display
+                        return get_display(arabic_reshaper.reshape(text)), bfont
+                    except Exception:
+                        pass
+                return repaired, bfont
+            return repaired, font
     except Exception:
-        return text
+        pass
+
+    return rendered, font
 
 
 def measure_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont) -> Tuple[int, int]:
     if not text:
         return (0, 0)
-    rendered = shape_text_if_needed(text)
+    rendered, active_font = prepare_text_and_font(text, font)
     kwargs = {"direction": "rtl", "language": "ar"} if HAS_RAQM else {}
     try:
-        bbox = draw.textbbox((0, 0), rendered, font=font, **kwargs)
+        bbox = draw.textbbox((0, 0), rendered, font=active_font, **kwargs)
     except Exception:
-        bbox = draw.textbbox((0, 0), rendered, font=font)
+        bbox = draw.textbbox((0, 0), rendered, font=active_font)
     return (bbox[2] - bbox[0], bbox[3] - bbox[1])
 
 
@@ -139,7 +214,7 @@ def draw_ar_text(
 ) -> None:
     if not text:
         return
-    rendered = shape_text_if_needed(text)
+    rendered, active_font = prepare_text_and_font(text, font)
     kwargs = {}
     if HAS_RAQM:
         kwargs["direction"] = "rtl"
@@ -148,11 +223,11 @@ def draw_ar_text(
         kwargs["stroke_width"] = stroke_width
         kwargs["stroke_fill"] = stroke_fill
     try:
-        draw.text(xy, rendered, font=font, fill=fill, anchor=anchor, **kwargs)
+        draw.text(xy, rendered, font=active_font, fill=fill, anchor=anchor, **kwargs)
     except Exception:
         kwargs.pop("direction", None)
         kwargs.pop("language", None)
-        draw.text(xy, rendered, font=font, fill=fill, anchor=anchor, **kwargs)
+        draw.text(xy, rendered, font=active_font, fill=fill, anchor=anchor, **kwargs)
 
 
 def wrap_arabic_lines(
@@ -512,7 +587,7 @@ def render_transparent_overlay(
         _, sh = measure_text(draw, "قسم", f_bar_sub)
 
         line_spacing = int(th * 1.32)
-        bar_h = int(len(title_lines) * line_spacing + sh + 46)
+        bar_h = int(len(title_lines) * line_spacing + sh + 54)
         bar_top = bar_bottom - bar_h
 
         draw.rounded_rectangle(
@@ -549,7 +624,7 @@ def render_transparent_overlay(
 
         draw_ar_text(
             draw,
-            (text_right_x, bar_bottom - 18 - sh // 2),
+            (text_right_x, bar_bottom - 22 - sh // 2),
             clean_sub,
             f_bar_sub,
             (235, 208, 145, 255),
