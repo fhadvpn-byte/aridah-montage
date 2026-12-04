@@ -278,7 +278,7 @@ def wrap_arabic_lines(
 
 def clean_tts_arabic_script(raw_text: str) -> str:
     """
-    Format Arabic script for natural human-like prosody, breathing pauses, and smooth pronunciation.
+    Format Arabic script for natural human-like prosody, breathing pauses on line breaks, and smooth pronunciation.
     """
     if not raw_text:
         return ""
@@ -293,9 +293,12 @@ def clean_tts_arabic_script(raw_text: str) -> str:
         return f"{d} {mo} {y}"
 
     txt = re.sub(r"\b(20\d{2}|14\d{2})[/\-](\d{1,2})[/\-](\d{1,2})\b", _spoken_date, txt)
+    # Turn user line breaks (Enter) into natural human breathing pauses!
+    txt = re.sub(r"\s*\n+\s*", " ، ", txt)
     txt = re.sub(r"\s*[|•—–/\\:]+\s*", " ، ", txt)
     txt = re.sub(r"(\s*،\s*)+", " ، ", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
+    txt = re.sub(r"\s*،\s*\.$", ".", txt)
     if txt and txt[-1] not in ".!؟":
         txt += "."
     return txt
@@ -905,20 +908,18 @@ def encode_video_segment(
 
 def master_broadcast_voice_audio(raw_audio_path: str, mastered_mp3_path: str) -> bool:
     """
-    Apply Studio Condenser Microphone EQ, Warm Chest Resonance, Tube Compression,
-    and Subtle 18ms Acoustic Booth Reflection so TTS or phone voice recordings sound rich and human.
+    Apply Pure Close-Mic Studio Condenser EQ + Smooth Broadcast Leveling (zero metallic echo!)
+    for warm, natural, realistic human voice clarity.
     """
     ffmpeg_exe = get_ffmpeg_path()
     af_chain = (
         "aresample=44100,"
         "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-        "highpass=f=70,"
-        "equalizer=f=135:width_type=q:width=1.15:g=3.2,"
-        "equalizer=f=3200:width_type=q:width=1.4:g=2.1,"
-        "equalizer=f=7600:width_type=q:width=1.0:g=1.8,"
-        "acompressor=threshold=-19dB:ratio=2.6:attack=14:release=170:makeup=2.4dB,"
-        "aecho=0.8:0.88:18:0.05,"
-        "alimiter=limit=0.94"
+        "highpass=f=65,"
+        "equalizer=f=125:width_type=q:width=1.1:g=2.4,"
+        "equalizer=f=3400:width_type=q:width=1.3:g=1.6,"
+        "acompressor=threshold=-18dB:ratio=2.1:attack=18:release=200:makeup=2.0dB,"
+        "alimiter=limit=0.95"
     )
     cmd = [
         ffmpeg_exe, "-y", "-i", raw_audio_path,
@@ -1031,8 +1032,8 @@ def generate_arabic_voiceover(
         # 2. Enhanced Neural Voice with tuned natural pitch + Studio Broadcast Mastering!
         actual_voice = "ar-OM-AbdullahNeural" if voice.startswith("gemini:") else voice
         # Tuned chest warmth for Abdullah so he sounds rich, grounded, and natural
-        pitch_val = "-2Hz" if "Abdullah" in actual_voice else "+0Hz"
-        eff_rate = "+2%" if (speech_rate == "+0%" and "Abdullah" in actual_voice) else speech_rate
+        pitch_val = "+0Hz"
+        eff_rate = speech_rate
 
         raw_mp3 = f"{out_mp3}.edge_raw.mp3"
         loop = asyncio.new_event_loop()
