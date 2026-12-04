@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 venv/
 .env
+temp_work/
 temp_output/
 *.tmp.mp4
 .DS_Store

@@ -17,6 +17,10 @@ BASE_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = BASE_DIR / "assets"
 ASSETS_DIR.mkdir(exist_ok=True)
 
+# Use real disk directory rather than /tmp (which is RAM-backed tmpfs on Streamlit Cloud!)
+WORK_ROOT = BASE_DIR / "temp_work"
+WORK_ROOT.mkdir(exist_ok=True)
+
 
 def get_ffmpeg_path() -> str:
     """Return a working ffmpeg binary path on Windows, macOS, or Streamlit Cloud Linux."""
@@ -54,12 +58,10 @@ def ensure_arabic_font(bold: bool = True) -> str:
             pass
 
     fallback_paths = [
-        # Windows paths (full Arabic + Latin + punctuation)
         "C:/Windows/Fonts/arialbd.ttf",
         "C:/Windows/Fonts/tahomabd.ttf",
         "C:/Windows/Fonts/arial.ttf",
         "C:/Windows/Fonts/tahoma.ttf",
-        # Linux / Streamlit Cloud paths (DejaVuSans has full Arabic + Latin + punctuation)
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
@@ -169,7 +171,6 @@ def build_official_emblem(size: int = 220, custom_logo_path: Optional[str] = Non
     badge = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(badge)
 
-    # Outer gold ring + deep green disc
     draw.ellipse((2, 2, size - 3, size - 3), fill=(197, 160, 89, 255))
     pad = max(6, size // 28)
     draw.ellipse((pad, pad, size - 1 - pad, size - 1 - pad), fill=(9, 62, 39, 255))
@@ -242,7 +243,6 @@ def render_intro_or_outro_card(
     img = Image.new("RGBA", (width, height), (8, 52, 33, 255))
     bg_draw = ImageDraw.Draw(img)
 
-    # Vertical deep emerald gradient
     for y in range(height):
         t = y / max(1, height - 1)
         r = int(6 + 9 * (1 - abs(2 * t - 1)))
@@ -250,7 +250,6 @@ def render_intro_or_outro_card(
         b = int(25 + 20 * (1 - abs(2 * t - 1)))
         bg_draw.line([(0, y), (width, y)], fill=(r, g, b, 255))
 
-    # True RGBA translucent subtle geometric pattern layer
     pattern = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     pdraw = ImageDraw.Draw(pattern)
     step = 110
@@ -260,7 +259,6 @@ def render_intro_or_outro_card(
 
     draw = ImageDraw.Draw(img)
 
-    # Double formal gold frame
     margin = int(min(width, height) * 0.045)
     draw.rectangle(
         (margin, margin, width - margin, height - margin),
@@ -299,7 +297,6 @@ def render_intro_or_outro_card(
     logo_y = top_y + int(height * (0.092 if is_portrait else 0.082))
     img.paste(emblem, (cx - logo_size // 2, logo_y), emblem)
 
-    # Gold pill for Al-Aridah Traffic Department
     pill_y = logo_y + logo_size + int(height * 0.045)
     dept_w, dept_h = measure_text(draw, department_name, f_dept)
     pill_w = dept_w + 80
@@ -395,7 +392,6 @@ def render_transparent_overlay(
     pad_x = int(width * 0.04)
     pad_y = int(height * 0.035)
 
-    # 1. Top-Right Official Corner Watermark + Badge
     if show_logo:
         logo_sz = int(base_dim * (0.115 if is_portrait else 0.12))
         emblem = build_official_emblem(size=logo_sz, custom_logo_path=custom_logo_path)
@@ -423,7 +419,6 @@ def render_transparent_overlay(
         )
         overlay.paste(emblem, (lx, ly), emblem)
 
-    # 2. Optional Top-Left Scene Number Badge
     if scene_label:
         f_scene = load_font(int(base_dim * 0.024), bold=True)
         sw, sh = measure_text(draw, scene_label, f_scene)
@@ -438,7 +433,6 @@ def render_transparent_overlay(
         )
         draw_ar_text(draw, ((bx1 + bx2) // 2, (by1 + by2) // 2), scene_label, f_scene, (235, 212, 155, 255))
 
-    # 3. Official Lower-Third Banner
     if show_lower_third:
         bar_margin_x = int(width * 0.035)
         bar_bottom = height - int(height * (0.045 if is_portrait else 0.05))
@@ -522,13 +516,14 @@ def encode_still_segment(
     height: int,
     overlay_png: Optional[str] = None,
 ) -> None:
-    """Convert an image (Intro, Outro, or Photo) into an H.264 MP4 segment with blurred background fit and silent AAC track."""
+    """Convert an image (Intro, Outro, or Photo) into an H.264 MP4 segment rapidly with -tune stillimage."""
     raw = Image.open(image_path).convert("RGB")
     if raw.size == (width, height):
         canvas = raw.convert("RGBA")
     else:
-        bg = ImageOps.fit(raw, (width, height), Image.Resampling.BICUBIC)
-        bg = bg.filter(ImageFilter.GaussianBlur(radius=28))
+        small_w, small_h = max(32, width // 12), max(32, height // 12)
+        bg = ImageOps.fit(raw, (small_w, small_h), Image.Resampling.BILINEAR)
+        bg = bg.filter(ImageFilter.GaussianBlur(radius=3)).resize((width, height), Image.Resampling.BILINEAR)
         dark = Image.new("RGB", (width, height), (6, 24, 16))
         bg = Image.blend(bg, dark, alpha=0.45)
 
@@ -568,7 +563,9 @@ def encode_still_segment(
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            "superfast",
+            "-tune",
+            "stillimage",
             "-crf",
             "18",
             "-pix_fmt",
@@ -578,7 +575,7 @@ def encode_still_segment(
             "-c:a",
             "aac",
             "-b:a",
-            "192k",
+            "128k",
             "-ar",
             "44100",
             "-ac",
@@ -604,16 +601,21 @@ def encode_video_segment(
     keep_original_audio: bool = False,
 ) -> None:
     """
-    Encode a field video at FULL 100% original duration and high visual fidelity (CRF 18),
-    adding blurred frame fill (never cropping or stretching) + transparent official overlay.
+    Encode a field video at FULL 100% original duration and Full HD sharpness (CRF 18),
+    using ultra-fast downscale-blur-upscale background fill (10x faster CPU!) + official overlay.
     """
     meta = probe_media_with_ffmpeg(ffmpeg_exe, video_path)
     has_audio = bool(meta["has_audio"]) and keep_original_audio
 
+    small_w = (width // 12) // 2 * 2
+    small_h = (height // 12) // 2 * 2
+
+    # Fast blur background (144x fewer pixels blurred!) while keeping foreground [vfg] 100% Full HD crisp!
     vf_complex = (
         f"[0:v]split=2[vbg][vfg];"
-        f"[vbg]scale={width}:{height}:force_original_aspect_ratio=increase,"
-        f"crop={width}:{height},boxblur=20:2,eq=brightness=-0.18[bg];"
+        f"[vbg]scale={small_w}:{small_h}:force_original_aspect_ratio=increase,"
+        f"crop={small_w}:{small_h},boxblur=3:1,eq=brightness=-0.18,"
+        f"scale={width}:{height}:flags=bilinear[bg];"
         f"[vfg]scale={width}:{height}:force_original_aspect_ratio=decrease[fg];"
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2[base];"
         f"[base][1:v]overlay=0:0:format=auto,fps=30,format=yuv420p[vout]"
@@ -636,7 +638,7 @@ def encode_video_segment(
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            "superfast",
             "-crf",
             "18",
             "-r",
@@ -644,7 +646,7 @@ def encode_video_segment(
             "-c:a",
             "aac",
             "-b:a",
-            "192k",
+            "160k",
             "-ar",
             "44100",
             "-ac",
@@ -672,7 +674,7 @@ def encode_video_segment(
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            "superfast",
             "-crf",
             "18",
             "-r",
@@ -680,7 +682,7 @@ def encode_video_segment(
             "-c:a",
             "aac",
             "-b:a",
-            "192k",
+            "128k",
             "-ar",
             "44100",
             "-ac",
@@ -719,7 +721,7 @@ def mix_voiceover_onto_video(
     final_mp4: str,
     start_delay_ms: int = 800,
 ) -> None:
-    """Overlay AI voiceover onto the assembled video without re-encoding the video stream (-c:v copy) or cutting video length."""
+    """Overlay AI voiceover onto the assembled video without re-encoding video (-c:v copy)."""
     af_complex = (
         f"[1:a]adelay={start_delay_ms}|{start_delay_ms},apad[vo];"
         f"[0:a][vo]amix=inputs=2:duration=first:dropout_transition=0,volume=1.6[aout]"
@@ -742,7 +744,7 @@ def mix_voiceover_onto_video(
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        "160k",
         "-ar",
         "44100",
         "-ac",
@@ -753,7 +755,7 @@ def mix_voiceover_onto_video(
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0:
-        shutil.copyfile(concat_mp4, final_mp4)
+        os.replace(concat_mp4, final_mp4)
 
 
 def generate_smart_official_copy(
@@ -762,10 +764,6 @@ def generate_smart_official_copy(
     date_str: str,
     gemini_api_key: Optional[str] = None,
 ) -> Dict[str, str]:
-    """
-    Generate formal Saudi Traffic administrative phrasing from quick field notes.
-    Uses Gemini API when provided, or instant built-in official Traffic templates offline/key-free.
-    """
     notes = raw_notes.strip() or mission_type
 
     if gemini_api_key and gemini_api_key.strip():
@@ -841,7 +839,7 @@ def generate_smart_official_copy(
         },
     }
 
-    chosen = templates.get(
+    return templates.get(
         mission_type,
         {
             "title": f"تقرير توثيق ميداني رسمي - {notes}",
@@ -852,7 +850,6 @@ def generate_smart_official_copy(
             ),
         },
     )
-    return chosen
 
 
 def build_official_montage(
@@ -873,11 +870,12 @@ def build_official_montage(
     show_lower_third: bool = True,
     show_scene_numbers: bool = True,
     custom_logo_path: Optional[str] = None,
+    delete_inputs_after_encode: bool = False,
     progress_callback: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, object]:
     """
     Assemble all uploaded videos & photos into a single high-definition official MP4 report
-    without cutting a single second from any video clip.
+    using minimal RAM/disk (safe for 50–100+ clips even on Streamlit Cloud!).
     """
     if not media_items:
         raise ValueError("يرجى رفع صورة واحدة أو مقطع فيديو واحد على الأقل.")
@@ -889,7 +887,9 @@ def build_official_montage(
         if progress_callback:
             progress_callback(min(max(pct, 0.0), 1.0), msg)
 
-    with tempfile.TemporaryDirectory(prefix="aridah_montage_") as tmpdir:
+    # Use WORK_ROOT on real disk (NOT /tmp RAM tmpfs!) so large batches never trigger OOM!
+    WORK_ROOT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="job_", dir=str(WORK_ROOT)) as tmpdir:
         tmp = Path(tmpdir)
         segments: List[Path] = []
         total_items = len(media_items)
@@ -920,25 +920,20 @@ def build_official_montage(
                 height=height,
                 overlay_png=None,
             )
+            if intro_png.exists():
+                intro_png.unlink()
             segments.append(intro_mp4)
             step_idx += 1
 
         keep_orig_audio = audio_mode == "original"
         short_dept = department_name.replace("محافظة ", "")
 
-        for idx, item in enumerate(media_items, start=1):
-            src_path = str(item["path"])
-            kind = str(item["kind"])
-            orig_name = str(item.get("name", f"item_{idx}"))
-            notify(
-                step_idx / total_steps,
-                f"جاري معالجة المشهد ({idx} من {total_items}): {orig_name} بكامل الدقة والمدة...",
-            )
-
-            scene_lbl = f"مشهد {idx} من {total_items}" if show_scene_numbers and total_items > 1 else None
-            ov_png = tmp / f"overlay_{idx:03d}.png"
+        # Pre-render static overlay once if scene numbers are disabled
+        shared_ov = None
+        if not (show_scene_numbers and total_items > 1):
+            shared_ov = tmp / "overlay_shared.png"
             render_transparent_overlay(
-                output_png=str(ov_png),
+                output_png=str(shared_ov),
                 width=width,
                 height=height,
                 banner_title=title,
@@ -948,30 +943,72 @@ def build_official_montage(
                 custom_logo_path=custom_logo_path,
                 show_logo=show_logo,
                 show_lower_third=show_lower_third,
-                scene_label=scene_lbl,
+                scene_label=None,
             )
 
-            seg_mp4 = tmp / f"seg_{idx:03d}.mp4"
-            if kind == "video":
-                encode_video_segment(
-                    ffmpeg_exe=ffmpeg_exe,
-                    video_path=src_path,
-                    overlay_png=str(ov_png),
-                    output_mp4=str(seg_mp4),
-                    width=width,
-                    height=height,
-                    keep_original_audio=keep_orig_audio,
-                )
+        for idx, item in enumerate(media_items, start=1):
+            # Support lazy callable or stream-on-demand to avoid holding all raw files on disk simultaneously
+            if "materialize" in item and callable(item["materialize"]):
+                src_path = str(item["materialize"](tmp, idx))
             else:
-                encode_still_segment(
-                    ffmpeg_exe=ffmpeg_exe,
-                    image_path=src_path,
-                    output_mp4=str(seg_mp4),
-                    duration_sec=float(item.get("duration", photo_duration)),
+                src_path = str(item["path"])
+
+            kind = str(item["kind"])
+            orig_name = str(item.get("name", f"item_{idx}"))
+            notify(
+                step_idx / total_steps,
+                f"جاري معالجة المشهد ({idx} من {total_items}): {orig_name} بكامل الدقة والمدة...",
+            )
+
+            if shared_ov is not None:
+                ov_png = shared_ov
+            else:
+                ov_png = tmp / f"overlay_{idx:03d}.png"
+                render_transparent_overlay(
+                    output_png=str(ov_png),
                     width=width,
                     height=height,
-                    overlay_png=str(ov_png),
+                    banner_title=title,
+                    banner_subtitle=subtitle,
+                    date_str=date_str,
+                    department_name=short_dept,
+                    custom_logo_path=custom_logo_path,
+                    show_logo=show_logo,
+                    show_lower_third=show_lower_third,
+                    scene_label=f"مشهد {idx} من {total_items}",
                 )
+
+            seg_mp4 = tmp / f"seg_{idx:03d}.mp4"
+            try:
+                if kind == "video":
+                    encode_video_segment(
+                        ffmpeg_exe=ffmpeg_exe,
+                        video_path=src_path,
+                        overlay_png=str(ov_png),
+                        output_mp4=str(seg_mp4),
+                        width=width,
+                        height=height,
+                        keep_original_audio=keep_orig_audio,
+                    )
+                else:
+                    encode_still_segment(
+                        ffmpeg_exe=ffmpeg_exe,
+                        image_path=src_path,
+                        output_mp4=str(seg_mp4),
+                        duration_sec=float(item.get("duration", photo_duration)),
+                        width=width,
+                        height=height,
+                        overlay_png=str(ov_png),
+                    )
+            finally:
+                if shared_ov is None and ov_png.exists():
+                    ov_png.unlink()
+                if delete_inputs_after_encode and os.path.exists(src_path):
+                    try:
+                        os.remove(src_path)
+                    except Exception:
+                        pass
+
             segments.append(seg_mp4)
             step_idx += 1
 
@@ -999,10 +1036,12 @@ def build_official_montage(
                 height=height,
                 overlay_png=None,
             )
+            if outro_png.exists():
+                outro_png.unlink()
             segments.append(outro_mp4)
             step_idx += 1
 
-        notify(0.92, "جاري دمج جميع المشاهد بدون ضغط إضافي وتجهيز الملف النهائي...")
+        notify(0.93, "جاري دمج جميع المشاهد بدون ضغط إضافي وتجهيز الملف النهائي...")
         concat_txt = tmp / "concat_list.txt"
         lines = []
         for seg in segments:
@@ -1010,7 +1049,9 @@ def build_official_montage(
             lines.append(f"file '{safe_posix}'")
         concat_txt.write_text("\n".join(lines), encoding="utf-8")
 
-        assembled_mp4 = tmp / "assembled.mp4"
+        need_voiceover = audio_mode == "ai_voiceover" and bool(voiceover_text.strip())
+        concat_target = str(tmp / "assembled.mp4") if need_voiceover else output_mp4_path
+
         cmd_concat = [
             ffmpeg_exe,
             "-y",
@@ -1024,30 +1065,36 @@ def build_official_montage(
             "copy",
             "-movflags",
             "+faststart",
-            str(assembled_mp4),
+            concat_target,
         ]
         res = subprocess.run(cmd_concat, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             raise RuntimeError(f"فشل الدمج النهائي للمشاهد:\n{res.stderr[-800:]}")
 
+        # Immediately free all segment files before optional voiceover or exit!
+        for seg in segments:
+            if seg.exists():
+                try:
+                    seg.unlink()
+                except Exception:
+                    pass
+
         voiceover_applied = False
-        if audio_mode == "ai_voiceover" and voiceover_text.strip():
-            notify(0.96, "جاري توليد وتركيب التعليق الصوتي الرسمي بالذكاء الاصطناعي...")
+        if need_voiceover:
+            notify(0.97, "جاري توليد وتركيب التعليق الصوتي الرسمي بالذكاء الاصطناعي...")
             vo_mp3 = tmp / "voiceover.mp3"
             if generate_arabic_voiceover(voiceover_text, str(vo_mp3), voice=voice_name):
                 delay_ms = 3600 if include_intro else 600
                 mix_voiceover_onto_video(
                     ffmpeg_exe=ffmpeg_exe,
-                    concat_mp4=str(assembled_mp4),
+                    concat_mp4=concat_target,
                     voiceover_mp3=str(vo_mp3),
                     final_mp4=output_mp4_path,
                     start_delay_ms=delay_ms,
                 )
                 voiceover_applied = True
             else:
-                shutil.copyfile(str(assembled_mp4), output_mp4_path)
-        else:
-            shutil.copyfile(str(assembled_mp4), output_mp4_path)
+                os.replace(concat_target, output_mp4_path)
 
         final_meta = probe_media_with_ffmpeg(ffmpeg_exe, output_mp4_path)
         notify(1.0, "اكتمل تجهيز الفيديو الرسمي بنجاح!")

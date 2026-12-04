@@ -1,16 +1,16 @@
 import datetime
+import hashlib
 import os
-import tempfile
+import shutil
 from pathlib import Path
 
 import streamlit as st
 
 from montage_engine import (
     BASE_DIR,
+    WORK_ROOT,
     build_official_montage,
     generate_smart_official_copy,
-    get_ffmpeg_path,
-    probe_media_with_ffmpeg,
 )
 
 st.set_page_config(
@@ -20,7 +20,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Full RTL Official Styling
 st.markdown(
     """
     <style>
@@ -92,7 +91,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Initialize default session state
 today_str = datetime.date.today().strftime("%Y/%m/%d")
 if "report_title" not in st.session_state:
     st.session_state.report_title = "تقرير ميداني | جهود الضبط والسلامة المرورية بمحافظة العارضة"
@@ -105,9 +103,7 @@ if "voiceover_script" not in st.session_state:
     )
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
-# Sidebar: Logo & Output Settings
 with st.sidebar:
     st.markdown("### ⚙️ إعدادات الهوية والإخراج")
     dept_name = st.text_input("مسمى الجهة في الديباجة", value="قسم مرور محافظة العارضة")
@@ -130,19 +126,15 @@ with st.sidebar:
 
     active_logo_path = saved_logo
     if uploaded_logo is not None:
-        target_logo = BASE_DIR / "traffic_logo.png"
-        if save_logo_permanently:
-            target_logo.write_bytes(uploaded_logo.getvalue())
-            active_logo_path = str(target_logo)
-        else:
-            tmp_logo = Path(tempfile.gettempdir()) / f"temp_logo_{uploaded_logo.name}"
-            tmp_logo.write_bytes(uploaded_logo.getvalue())
-            active_logo_path = str(tmp_logo)
+        target_logo = BASE_DIR / "traffic_logo.png" if save_logo_permanently else WORK_ROOT / "temp_logo.png"
+        target_logo.parent.mkdir(parents=True, exist_ok=True)
+        target_logo.write_bytes(uploaded_logo.getbuffer())
+        active_logo_path = str(target_logo)
 
     if active_logo_path and os.path.exists(active_logo_path):
         st.success("تم تفعيل الشعار الرسمي المخصص")
     else:
-        st.info("سيتم استخدام الشعار الدرعي الرسمي الافتراضي (يمكنك رفع شعارك أعلاه)")
+        st.info("سيتم استخدام الشعار الدرعي الرسمي الافتراضي")
 
     st.markdown("#### 📐 مقاس التصدير وعناصر الشاشة")
     orientation_label = st.radio(
@@ -156,15 +148,16 @@ with st.sidebar:
     orientation = "portrait" if "طولي" in orientation_label else "landscape"
 
     photo_sec = st.slider("مدة عرض كل صورة ثابتة (بالثواني)", min_value=2, max_value=10, value=4)
-    st.caption("ملاحظة: مقاطع الفيديو تُدمج بكامل مدتها الأصلية 100% دون أي قص.")
+    st.caption("مقاطع الفيديو تُدمج بكامل مدتها الأصلية 100% دون أي قص.")
 
+    dedup_enabled = st.checkbox("استبعاد النسخ المكررة (- Copy) تلقائياً", value=True)
     include_intro = st.checkbox("إضافة ديباجة افتتاحية رسمية (3.5 ثانية)", value=True)
     include_outro = st.checkbox("إضافة شاشة خاتمة رسمية (3 ثوانٍ)", value=True)
     show_logo = st.checkbox("تثبيت شعار المرور في الزاوية طوال العرض", value=True)
     show_lower_third = st.checkbox("إظهار الشريط السفلي الرسمي بالعنوان والتاريخ", value=True)
     show_scene_numbers = st.checkbox("ترقيم المشاهد تلقائياً (مشهد 1 من ...)", value=True)
 
-# Main Area Step 1: Smart Official Phrasing
+# Step 1: Smart Official Phrasing
 st.markdown('<div class="section-card"><b>1️⃣ الصياغة الرسمية الذكية للتقرير (بالذكاء الاصطناعي)</b></div>', unsafe_allow_html=True)
 
 col_m1, col_m2 = st.columns([1, 2])
@@ -241,7 +234,7 @@ if audio_mode == "ai_voiceover":
         )
         voice_name = "ar-SA-HamedNeural" if "حامد" in voice_label else "ar-SA-ZariyahNeural"
 
-# Step 3: Upload Videos & Photos
+# Step 3: Upload Videos & Photos (with Zero-Copy Deduplication!)
 st.markdown(
     '<div class="section-card"><b>3️⃣ رفع مقاطع الفيديو والصور الميدانية (بجودتها ومدتها الكاملة)</b></div>',
     unsafe_allow_html=True,
@@ -255,13 +248,32 @@ uploaded_media = st.file_uploader(
 
 ordered_uploads = []
 if uploaded_media:
-    st.info(f"تم إرفاق **{len(uploaded_media)}** ملفات. يمكنك إعادة ترتيب تسلسل ظهورها في الفيديو من القائمة أدناه:")
+    unique_files = []
+    skipped_dups = 0
+    seen_hashes = set()
+
+    for uf in uploaded_media:
+        if dedup_enabled:
+            digest = hashlib.md5(uf.getbuffer()).hexdigest()
+            if digest in seen_hashes:
+                skipped_dups += 1
+                continue
+            seen_hashes.add(digest)
+        unique_files.append(uf)
+
+    if skipped_dups > 0:
+        st.warning(
+            f"تم اكتشاف واستبعاد **{skipped_dups}** ملف مكرر (`Copy`) تلقائياً لمنع تكرار المشاهد وتسريع الإنتاج! الصافي الفعلي: **{len(unique_files)}** مشهد."
+        )
+    else:
+        st.info(f"تم إرفاق **{len(unique_files)}** مشهد جاهز للدمج.")
+
     labels_map = {}
     default_labels = []
-    for i, uf in enumerate(uploaded_media, start=1):
+    for i, uf in enumerate(unique_files, start=1):
         ext = Path(uf.name).suffix.lower()
         kind_ar = "🎬 فيديو" if ext in VIDEO_EXTS else "🖼️ صورة"
-        size_mb = len(uf.getvalue()) / (1024 * 1024)
+        size_mb = uf.size / (1024 * 1024)
         lbl = f"{i}. {kind_ar} — {uf.name} ({size_mb:.1f} MB)"
         labels_map[lbl] = uf
         default_labels.append(lbl)
@@ -273,87 +285,121 @@ if uploaded_media:
     )
     ordered_uploads = [labels_map[k] for k in selected_order]
 
-# Step 4: Render & Download
+# Step 4: Render & Download (RAM-Safe File Streaming + Automatic Desktop Copy on Windows!)
 st.markdown('<div class="section-card"><b>4️⃣ الإنتاج والمعاينة والتحميل المباشر للإدارة</b></div>', unsafe_allow_html=True)
 
 if st.button("🎬 بدء المونتاج الرسمي وإنتاج الفيديو بجودة Full HD", type="primary", disabled=(len(ordered_uploads) == 0)):
-    prog_bar = st.progress(0.0, text="جاري تحضير الملفات المؤقتة...")
-    status_box = st.empty()
+    prog_bar = st.progress(0.0, text="جاري بدء المحرك السريع...")
 
     try:
-        out_dir = Path(tempfile.gettempdir()) / "aridah_montage_exports"
-        out_dir.mkdir(exist_ok=True)
+        exports_dir = WORK_ROOT / "exports"
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        # Clean previous exports to keep container disk lean
+        for old_f in exports_dir.glob("*.mp4"):
+            try:
+                old_f.unlink()
+            except Exception:
+                pass
+
         safe_date = report_date.replace("/", "-").replace("\\", "-").replace(" ", "_")
-        final_filename = f"تقرير_مرور_العارضة_{safe_date}.mp4"
-        final_output_path = out_dir / final_filename
+        ts_suffix = datetime.datetime.now().strftime("%H%M%S")
+        final_filename = f"تقرير_مرور_العارضة_{safe_date}_{ts_suffix}.mp4"
+        final_output_path = exports_dir / final_filename
 
-        with tempfile.TemporaryDirectory(prefix="aridah_uploads_") as up_tmp:
-            media_items = []
-            ffmpeg_exe = get_ffmpeg_path()
+        media_items = []
+        for uf in ordered_uploads:
+            ext = Path(uf.name).suffix.lower()
+            kind = "video" if ext in VIDEO_EXTS else "image"
 
-            for idx, uf in enumerate(ordered_uploads, start=1):
-                ext = Path(uf.name).suffix.lower()
-                saved_file = Path(up_tmp) / f"input_{idx:03d}{ext}"
-                saved_file.write_bytes(uf.getvalue())
-                kind = "video" if ext in VIDEO_EXTS else "image"
-                media_items.append(
-                    {
-                        "path": str(saved_file),
-                        "kind": kind,
-                        "name": uf.name,
-                        "duration": float(photo_sec),
-                    }
-                )
+            def make_materializer(uploaded_obj, extension):
+                def _materialize(tmp_dir: Path, scene_idx: int) -> Path:
+                    dst = tmp_dir / f"raw_{scene_idx:03d}{extension}"
+                    uploaded_obj.seek(0)
+                    with open(dst, "wb") as out_f:
+                        shutil.copyfileobj(uploaded_obj, out_f, length=1024 * 1024)
+                    return dst
+                return _materialize
 
-            def update_ui(pct: float, message: str) -> None:
-                prog_bar.progress(pct, text=message)
-
-            result = build_official_montage(
-                media_items=media_items,
-                output_mp4_path=str(final_output_path),
-                orientation=orientation,
-                title=title_val,
-                subtitle=subtitle_val,
-                date_str=report_date,
-                department_name=dept_name,
-                audio_mode=audio_mode,
-                voiceover_text=st.session_state.get("voiceover_script", ""),
-                voice_name=voice_name,
-                photo_duration=float(photo_sec),
-                include_intro=include_intro,
-                include_outro=include_outro,
-                show_logo=show_logo,
-                show_lower_third=show_lower_third,
-                show_scene_numbers=show_scene_numbers,
-                custom_logo_path=active_logo_path,
-                progress_callback=update_ui,
+            media_items.append(
+                {
+                    "materialize": make_materializer(uf, ext),
+                    "kind": kind,
+                    "name": uf.name,
+                    "duration": float(photo_sec),
+                }
             )
+
+        def update_ui(pct: float, message: str) -> None:
+            prog_bar.progress(pct, text=message)
+
+        result = build_official_montage(
+            media_items=media_items,
+            output_mp4_path=str(final_output_path),
+            orientation=orientation,
+            title=title_val,
+            subtitle=subtitle_val,
+            date_str=report_date,
+            department_name=dept_name,
+            audio_mode=audio_mode,
+            voiceover_text=st.session_state.get("voiceover_script", ""),
+            voice_name=voice_name,
+            photo_duration=float(photo_sec),
+            include_intro=include_intro,
+            include_outro=include_outro,
+            show_logo=show_logo,
+            show_lower_third=show_lower_third,
+            show_scene_numbers=show_scene_numbers,
+            custom_logo_path=active_logo_path,
+            delete_inputs_after_encode=True,
+            progress_callback=update_ui,
+        )
+
+        # If running locally on Windows PC, automatically save a copy directly on the user's Desktop!
+        desktop_saved_path = ""
+        if os.name == "nt":
+            desktop_dir = Path.home() / "Desktop" / "تقارير_مرور_العارضة"
+            try:
+                desktop_dir.mkdir(parents=True, exist_ok=True)
+                dst_desktop = desktop_dir / final_filename
+                shutil.copyfile(str(final_output_path), str(dst_desktop))
+                desktop_saved_path = str(dst_desktop)
+            except Exception:
+                desktop_saved_path = ""
 
         st.session_state["last_rendered_mp4"] = str(final_output_path)
         st.session_state["last_rendered_name"] = final_filename
+        st.session_state["last_desktop_copy"] = desktop_saved_path
         st.session_state["last_rendered_meta"] = result
-        st.success(
-            f"✅ اكتمل إنتاج التقرير الرسمي بنجاح! إجمالي المدة: {result['duration']:.1f} ثانية — عدد المشاهد: {result['scenes_count']}"
-        )
     except Exception as exc:
         st.error(f"حدث خطأ أثناء المعالجة: {exc}")
 
 if "last_rendered_mp4" in st.session_state and os.path.exists(st.session_state["last_rendered_mp4"]):
     mp4_path = st.session_state["last_rendered_mp4"]
     dl_name = st.session_state.get("last_rendered_name", "aridah_report.mp4")
+    meta = st.session_state.get("last_rendered_meta", {})
+    file_size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
 
-    with open(mp4_path, "rb") as f_vid:
-        vid_bytes = f_vid.read()
-
-    st.download_button(
-        label="⬇️ تحميل الفيديو الرسمي الجاهز للإرسال للإدارة (MP4)",
-        data=vid_bytes,
-        file_name=dl_name,
-        mime="video/mp4",
-        type="primary",
-        use_container_width=True,
+    st.success(
+        f"✅ اكتمل التقرير الرسمي بنجاح! (عدد المشاهد: {meta.get('scenes_count', '-')} • المدة الكاملة: {meta.get('duration', 0):.1f} ثانية • الحجم: {file_size_mb:.1f} MB)"
     )
 
-    prev_col1, prev_col2, prev_col3 = st.columns([1, 2, 1])
-    with prev_col2:
-        st.video(vid_bytes)
+    if st.session_state.get("last_desktop_copy"):
+        st.info(f"💻 تم أيضاً حفظ نسخة مباشرة على سطح المكتب تلقائياً في:\n`{st.session_state['last_desktop_copy']}`")
+
+    # Stream file handle directly to st.download_button (ZERO giant bytes allocation in Python RAM!)
+    with open(mp4_path, "rb") as f_stream:
+        st.download_button(
+            label=f"⬇️ تحميل الفيديو الرسمي الجاهز للإرسال للإدارة ({file_size_mb:.1f} MB)",
+            data=f_stream,
+            file_name=dl_name,
+            mime="video/mp4",
+            type="primary",
+            use_container_width=True,
+        )
+
+    if file_size_mb <= 90:
+        prev_col1, prev_col2, prev_col3 = st.columns([1, 2, 1])
+        with prev_col2:
+            st.video(mp4_path)
+    else:
+        st.caption("تم إيقاف المعاينة المصغرة تلقائياً لأن حجم الفيديو كبير لحماية الذاكرة — اضغط زر التحميل أعلاه مباشرة.")
