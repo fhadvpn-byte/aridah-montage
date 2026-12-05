@@ -1323,7 +1323,7 @@ def generate_live_studio_preview(
 
         if sample_image_bytes:
             import io
-            raw = Image.open(io.BytesIO(sample_image_bytes)).convert("RGB")
+            raw = ImageOps.exif_transpose(Image.open(io.BytesIO(sample_image_bytes))).convert("RGB")
             bg = ImageOps.fit(raw, (w // 8, h // 8), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=2)).resize((w, h), Image.Resampling.BILINEAR)
             bg = Image.blend(bg, Image.new("RGB", (w, h), (8, 16, 24)), 0.42)
             fg = ImageOps.contain(raw, (w, h), Image.Resampling.LANCZOS)
@@ -1369,6 +1369,88 @@ def generate_live_studio_preview(
         acc = THEME_PALETTES.get(theme_key, THEME_PALETTES["emerald"])["accent"]
         cdraw.rectangle((0, h - 5, int(w * 0.62), h), fill=(*acc, 255))
         return intro_img, comp.convert("RGB")
+
+
+
+MOBILE_VIDEO_EXTS = {
+    ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v",
+    ".3gp", ".3g2", ".ts", ".mts", ".m2ts", ".mpeg", ".mpg", ".wmv", ".flv",
+}
+MOBILE_IMAGE_EXTS = {
+    ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".jfif", ".heic", ".heif", ".avif", ".tiff", ".tif",
+}
+
+
+def open_any_image_rgb(image_path: str, ffmpeg_exe: Optional[str] = None) -> Image.Image:
+    """Open any phone/PC photo, auto-fixing EXIF camera rotation and converting HEIC/HEIF via FFmpeg if needed."""
+    try:
+        with Image.open(image_path) as im:
+            transposed = ImageOps.exif_transpose(im)
+            return transposed.convert("RGB")
+    except Exception:
+        ff = ffmpeg_exe or get_ffmpeg_path()
+        conv_jpg = f"{image_path}.conv.jpg"
+        try:
+            res = subprocess.run(
+                [ff, "-y", "-i", image_path, "-frames:v", "1", "-q:v", "2", conv_jpg],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if res.returncode == 0 and os.path.exists(conv_jpg):
+                with Image.open(conv_jpg) as im2:
+                    return im2.convert("RGB")
+        finally:
+            if os.path.exists(conv_jpg):
+                try:
+                    os.remove(conv_jpg)
+                except Exception:
+                    pass
+        raise RuntimeError(f"تعذر قراءة ملف الصورة: {os.path.basename(image_path)}")
+
+
+def inspect_mobile_or_pc_media(file_path: str, orig_name: str = "", mime_type: str = "") -> Tuple[Optional[str], str]:
+    """
+    Detect whether an uploaded file from Android/iOS Gallery, Google Photos Picker (often extensionless like '1000119463'),
+    or PC is a 'video' or 'image', and ensure file_path has a clean extension for FFmpeg.
+    Returns (kind_or_None, normalized_file_path).
+    """
+    ext = Path(orig_name or file_path).suffix.lower()
+    mime = (mime_type or "").lower().strip()
+
+    kind: Optional[str] = None
+    if mime.startswith("video/") or ext in MOBILE_VIDEO_EXTS:
+        kind = "video"
+    elif mime.startswith("image/") or ext in MOBILE_IMAGE_EXTS:
+        kind = "image"
+    else:
+        # Fallback for extensionless Android content:// picker files with generic application/octet-stream MIME
+        try:
+            with Image.open(file_path) as im:
+                im.verify()
+            kind = "image"
+        except Exception:
+            ff = get_ffmpeg_path()
+            meta = probe_media_with_ffmpeg(ff, file_path)
+            if int(meta.get("width", 0)) > 0 and float(meta.get("duration", 0.0)) > 0.0:
+                kind = "video"
+
+    if kind is None:
+        return None, file_path
+
+    # Ensure path on disk has a valid media extension if Android picker stripped it
+    cur_ext = Path(file_path).suffix.lower()
+    if not cur_ext:
+        default_ext = ".mp4" if kind == "video" else ".jpg"
+        new_path = f"{file_path}{default_ext}"
+        try:
+            os.replace(file_path, new_path)
+            file_path = new_path
+        except Exception:
+            pass
+
+    return kind, file_path
 
 
 def probe_media_with_ffmpeg(ffmpeg_exe: str, media_path: str) -> Dict[str, object]:
@@ -1441,7 +1523,7 @@ def encode_still_segment(
     progress_hex: str = "0xCDA85C",
     resolution_key: str = "fhd_whatsapp",
 ) -> None:
-    raw = Image.open(image_path).convert("RGB")
+    raw = open_any_image_rgb(image_path, ffmpeg_exe=ffmpeg_exe)
     is_card = (corner_png is None and lower_third_png is None)
     if raw.size == (width, height) and is_card:
         base_rgb = raw

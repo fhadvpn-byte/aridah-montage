@@ -1,8 +1,15 @@
 [server]
-maxUploadSize = 500
-maxMessageSize = 500
+maxUploadSize = 1024
+maxMessageSize = 1024
+disconnectedSessionTTL = 900
+enableCORS = false
+enableXsrfProtection = false
+
+[runner]
+fastReruns = true
 
 [theme]
+base = "light"
 primaryColor = "#0b4f32"
 backgroundColor = "#f4f6f5"
 secondaryBackgroundColor = "#ffffff"

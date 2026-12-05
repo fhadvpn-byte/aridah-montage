@@ -1,15 +1,15 @@
 import datetime
 import hashlib
-import importlib
 import os
 import shutil
+import time
+import uuid
 from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 import streamlit as st
 
 import montage_engine as _me
-
-importlib.reload(_me)
 
 BASE_DIR = _me.BASE_DIR
 COLOR_GRADES = _me.COLOR_GRADES
@@ -21,90 +21,301 @@ build_official_montage = _me.build_official_montage
 generate_arabic_voiceover = _me.generate_arabic_voiceover
 generate_live_studio_preview = _me.generate_live_studio_preview
 generate_smart_official_copy = _me.generate_smart_official_copy
+inspect_mobile_or_pc_media = _me.inspect_mobile_or_pc_media
 master_broadcast_voice_audio = _me.master_broadcast_voice_audio
 
 st.set_page_config(
-    page_title="استوديو المونتاج الملكي الفاخر (8K)",
+    page_title="استوديو المونتاج الملكي الفاخر",
     page_icon="👑",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
+# Mobile-First + Foldable + Desktop RTL CSS (Zero Sidebar, Safe Icons/Emojis, Full Touch Support)
 st.markdown(
     """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&display=swap');
-    html, body, [class*="css"] {
-        font-family: 'Cairo', sans-serif !important;
+
+    /* Hide sidebar completely so collapsed RTL sidebar text NEVER leaks onto mobile/foldable screens */
+    section[data-testid="stSidebar"],
+    div[data-testid="collapsedControl"],
+    button[data-testid="stBaseButton-headerNoPadding"] {
+        display: none !important;
+    }
+
+    html, body, .stApp {
         direction: rtl;
         text-align: right;
+        background-color: #f4f6f5;
     }
-    .stApp {
-        direction: rtl;
+
+    /* Apply Cairo + Emoji fallback WITHOUT breaking Streamlit Material Icons */
+    .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+    .stApp label, .stApp input, .stApp textarea, .stApp button,
+    .stMarkdown, div[data-baseweb="select"] {
+        font-family: 'Cairo', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif !important;
     }
+
+    .block-container {
+        max-width: 1040px !important;
+        padding-top: 1.1rem !important;
+        padding-bottom: 3.5rem !important;
+        padding-left: 1.1rem !important;
+        padding-right: 1.1rem !important;
+    }
+
     .studio-header {
         border: 2px solid #d4af37;
-        border-radius: 18px;
-        padding: 20px 26px;
+        border-radius: 16px;
+        padding: 18px 22px;
         color: #ffffff;
-        margin-bottom: 18px;
-        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.18);
+        margin-bottom: 16px;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
     }
     .studio-header h1 {
         color: #ffffff !important;
-        font-size: 1.7rem !important;
+        font-size: 1.55rem !important;
         font-weight: 800 !important;
-        margin: 0 0 6px 0 !important;
+        line-height: 1.45 !important;
+        margin: 0 !important;
     }
     .studio-header p {
         color: #f6df9e !important;
-        font-size: 1.02rem !important;
-        margin: 0 !important;
+        font-size: 0.96rem !important;
+        margin: 0 0 6px 0 !important;
         font-weight: 700;
     }
+
     .section-card {
         background: #ffffff;
-        border: 1px solid #dce5df;
+        border: 1px solid #d5e2da;
         border-right: 6px solid #0b4f32;
-        border-radius: 12px;
-        padding: 13px 18px;
-        margin-bottom: 14px;
-        font-size: 1.12rem;
+        border-radius: 14px;
+        padding: 12px 16px;
+        margin-top: 14px;
+        margin-bottom: 12px;
+        font-size: 1.08rem;
+        font-weight: 800;
+        color: #0b3522;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
     }
+
+    .step-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #0b4f32 0%, #146b46 100%);
+        border: 2px solid #d4af37;
+        color: #ffffff;
+        font-size: 0.95rem;
+        font-weight: 800;
+        flex-shrink: 0;
+    }
+
+    .mobile-upload-hint {
+        background: #eef7f2;
+        border: 1px solid #bcd9c8;
+        border-radius: 12px;
+        padding: 10px 14px;
+        margin-bottom: 10px;
+        color: #0f3d26;
+        font-size: 0.95rem;
+        font-weight: 700;
+        line-height: 1.65;
+    }
+
     textarea, input[type="text"] {
-        font-family: 'Cairo', sans-serif !important;
-        font-size: 1.22rem !important;
+        font-size: 1.08rem !important;
         font-weight: 700 !important;
-        line-height: 1.85 !important;
+        line-height: 1.75 !important;
         color: #0b2e1d !important;
         direction: rtl !important;
         text-align: right !important;
     }
+
     label p {
-        font-size: 1.05rem !important;
+        font-size: 1.0rem !important;
         font-weight: 700 !important;
         color: #143323 !important;
     }
-    .stButton > button[kind="primary"] {
-        background-color: #0b4f32 !important;
+
+    .stButton > button[kind="primary"],
+    .stDownloadButton > button[kind="primary"] {
+        background: linear-gradient(135deg, #0b4f32 0%, #126842 100%) !important;
         border: 2px solid #d4af37 !important;
         color: #ffffff !important;
         font-weight: 800 !important;
-        font-size: 1.15rem !important;
-        padding: 0.72rem 1.2rem !important;
-        border-radius: 12px !important;
-        width: 100%;
+        font-size: 1.12rem !important;
+        min-height: 3.3rem !important;
+        padding: 0.7rem 1.1rem !important;
+        border-radius: 14px !important;
+        width: 100% !important;
+        box-shadow: 0 4px 14px rgba(11, 79, 50, 0.22) !important;
     }
+
+    .stButton > button[kind="secondary"] {
+        min-height: 2.85rem !important;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
+    }
+
     div[data-testid="stFileUploader"] {
         border: 2px dashed #0b4f32;
-        border-radius: 12px;
-        padding: 10px;
+        border-radius: 14px;
+        padding: 12px;
         background: #ffffff;
+    }
+    div[data-testid="stFileUploader"] section {
+        padding: 0.85rem !important;
+    }
+    div[data-testid="stFileUploader"] button {
+        background-color: #0b4f32 !important;
+        color: #ffffff !important;
+        border: 1px solid #d4af37 !important;
+        border-radius: 10px !important;
+        font-weight: 800 !important;
+        min-height: 2.75rem !important;
+        padding: 0.4rem 1.2rem !important;
+    }
+
+    /* Mobile & Foldable Phones (<= 900px): Stack all columns cleanly at 100% width */
+    @media (max-width: 900px) {
+        .block-container {
+            padding-top: 0.65rem !important;
+            padding-left: 0.65rem !important;
+            padding-right: 0.65rem !important;
+        }
+        .studio-header {
+            padding: 14px 15px !important;
+            border-radius: 14px !important;
+        }
+        .studio-header h1 {
+            font-size: 1.18rem !important;
+        }
+        .studio-header p {
+            font-size: 0.85rem !important;
+        }
+        .section-card {
+            font-size: 0.98rem !important;
+            padding: 10px 12px !important;
+        }
+        div[data-testid="stHorizontalBlock"] {
+            flex-direction: column !important;
+            gap: 0.55rem !important;
+        }
+        div[data-testid="stHorizontalBlock"] > div[data-testid="column"],
+        div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+            width: 100% !important;
+            flex: 1 1 100% !important;
+            min-width: 100% !important;
+        }
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
+
+
+def _cleanup_old_baskets(max_age_sec: int = 10800) -> None:
+    baskets_root = WORK_ROOT / "baskets"
+    if not baskets_root.exists():
+        return
+    now = time.time()
+    for d in baskets_root.iterdir():
+        if d.is_dir():
+            try:
+                if now - d.stat().st_mtime > max_age_sec:
+                    shutil.rmtree(d, ignore_errors=True)
+            except Exception:
+                pass
+
+
+def _fast_upload_fingerprint(uf) -> str:
+    """Compute ultra-fast deduplication digest in <0.5ms without reading 500MB video into RAM twice."""
+    size = int(getattr(uf, "size", 0) or 0)
+    h = hashlib.md5()
+    h.update(str(size).encode("utf-8"))
+    uf.seek(0)
+    if size <= 196608:
+        h.update(uf.read())
+    else:
+        h.update(uf.read(65536))
+        uf.seek(size // 2)
+        h.update(uf.read(65536))
+        uf.seek(max(0, size - 65536))
+        h.update(uf.read(65536))
+    uf.seek(0)
+    return h.hexdigest()
+
+
+@st.cache_data(max_entries=20, show_spinner=False)
+def _cached_live_preview(
+    orientation: str,
+    title: str,
+    subtitle: str,
+    date_str: str,
+    department_name: str,
+    corner_label: str,
+    top_header_line1: str,
+    top_header_line2: str,
+    custom_logo_path: Optional[str],
+    use_saved_traffic_logo: bool,
+    emblem_main_text: str,
+    emblem_sub_text: str,
+    theme_key: str,
+    layout_style: str,
+    color_grade_key: str,
+    show_logo: bool,
+    show_lower_third: bool,
+    font_scale: float,
+    font_family_key: str,
+    custom_font_path: Optional[str],
+    sample_image_path: Optional[str],
+) -> Tuple[bytes, bytes]:
+    import io
+
+    sample_bytes = None
+    if sample_image_path and os.path.exists(sample_image_path):
+        try:
+            sample_bytes = Path(sample_image_path).read_bytes()
+        except Exception:
+            sample_bytes = None
+
+    pv_intro, pv_scene = generate_live_studio_preview(
+        orientation=orientation,
+        title=title,
+        subtitle=subtitle,
+        date_str=date_str,
+        department_name=department_name,
+        corner_label=corner_label,
+        top_header_line1=top_header_line1,
+        top_header_line2=top_header_line2,
+        custom_logo_path=custom_logo_path,
+        use_saved_traffic_logo=use_saved_traffic_logo,
+        emblem_main_text=emblem_main_text,
+        emblem_sub_text=emblem_sub_text,
+        theme_key=theme_key,
+        layout_style=layout_style,
+        color_grade_key=color_grade_key,
+        show_logo=show_logo,
+        show_lower_third=show_lower_third,
+        font_scale=font_scale,
+        font_family_key=font_family_key,
+        custom_font_path=custom_font_path,
+        sample_image_bytes=sample_bytes,
+    )
+    b1, b2 = io.BytesIO(), io.BytesIO()
+    pv_intro.save(b1, format="JPEG", quality=90)
+    pv_scene.save(b2, format="JPEG", quality=90)
+    return b1.getvalue(), b2.getvalue()
+
 
 today_str = datetime.date.today().strftime("%Y/%m/%d")
 
@@ -134,8 +345,8 @@ RESOLUTION_LABELS = {v["label"]: k for k, v in RESOLUTION_PROFILES.items()}
 RES_LABEL_LIST = list(RESOLUTION_LABELS.keys())
 
 ORIENTATION_OPTIONS = [
-    "طولي للجوال والواتساب والسناب (9:16)",
-    "عرضي للشاشات واليوتيوب والعروض (16:9)",
+    "📱 طولي للجوال والواتساب والسناب (9:16)",
+    "🖥️ عرضي للشاشات واليوتيوب والعروض (16:9)",
 ]
 
 MUSIC_TRACK_NAMES = list(MUSIC_LIBRARY.keys())
@@ -347,6 +558,16 @@ def apply_identity_preset() -> None:
     st.session_state["voiceover_script"] = preset["default_vo"]
 
 
+if "basket_id" not in st.session_state:
+    _cleanup_old_baskets()
+    st.session_state["basket_id"] = uuid.uuid4().hex[:12]
+if "scene_basket" not in st.session_state:
+    st.session_state["scene_basket"] = []
+if "basket_fingerprints" not in st.session_state:
+    st.session_state["basket_fingerprints"] = set()
+if "uploader_gen" not in st.session_state:
+    st.session_state["uploader_gen"] = 0
+
 if "identity_preset_choice" not in st.session_state:
     st.session_state["identity_preset_choice"] = "🏞️ طبيعة وأمطار — جبال ومتنزهات الحُرَّث وجازان"
     apply_identity_preset()
@@ -354,18 +575,17 @@ if "identity_preset_choice" not in st.session_state:
 if "report_date_val" not in st.session_state:
     st.session_state["report_date_val"] = today_str
 
-if "res_sb_key" not in st.session_state:
-    st.session_state["res_sb_key"] = RES_LABEL_LIST[1]
 if "res_main_key" not in st.session_state:
     st.session_state["res_main_key"] = RES_LABEL_LIST[1]
 
 
-def _sync_res_from_sb() -> None:
-    st.session_state["res_main_key"] = st.session_state["res_sb_key"]
-
-
-def _sync_res_from_main() -> None:
-    st.session_state["res_sb_key"] = st.session_state["res_main_key"]
+def handle_clear_basket() -> None:
+    b_dir = WORK_ROOT / "baskets" / st.session_state["basket_id"]
+    if b_dir.exists():
+        shutil.rmtree(b_dir, ignore_errors=True)
+    st.session_state["scene_basket"] = []
+    st.session_state["basket_fingerprints"] = set()
+    st.session_state["uploader_gen"] += 1
 
 
 def handle_generate_copy() -> None:
@@ -395,9 +615,6 @@ def handle_clear_vo() -> None:
     st.session_state["voiceover_script"] = ""
 
 
-VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
-
 VOICES_CATALOG = {
     "عبدالله — مذيع واستوديو إذاعي طبيعي صافي (موصى به)": "ar-OM-AbdullahNeural",
     "فهد — مذيع وثائقي خليجي فخم وسلس": "ar-KW-FahedNeural",
@@ -415,97 +632,146 @@ SPEECH_RATES = {
 }
 
 # ==============================================================================
-# RIGHT SIDEBAR: Royal Studio Controls
+# Dynamic Royal Studio Header Banner
 # ==============================================================================
-with st.sidebar:
-    st.markdown("### 🎭 1. قوالب المناسبات والهوية (7 قوالب)")
-    selected_preset_name = st.radio(
-        "اختر القالب المناسب لموضوعك:",
-        options=list(IDENTITY_PRESETS.keys()),
-        key="identity_preset_choice",
-        on_change=apply_identity_preset,
-    )
-    active_preset = IDENTITY_PRESETS[selected_preset_name]
-    identity_mode = active_preset["mode"]
+active_preset = IDENTITY_PRESETS[st.session_state["identity_preset_choice"]]
+identity_mode = active_preset["mode"]
 
-    st.markdown("### 👑 2. الخط العربي وجودة الفيديو (حتى 8K)")
-    chosen_font_label = st.selectbox(
-        "🖋️ نوع الخط العربي الفاخر على الفيديو",
-        options=list(FONT_FAMILY_LABELS.keys()),
-        key="font_label_key",
-    )
-    font_family_key = FONT_FAMILY_LABELS[chosen_font_label]
+header_sub_display = " • ".join(
+    [x for x in [st.session_state.get("hdr_line1", ""), st.session_state.get("hdr_line2", "")] if x.strip()]
+) or "الإصدار الملكي الفاخر للجوال والكمبيوتر"
+header_main_display = st.session_state.get("dept_name", "") or "استوديو المونتاج الملكي"
 
-    custom_font_file_path = None
-    up_font = st.file_uploader(
-        "اختياري: ارفع خطاً عربياً خاصاً من جهازك (TTF / OTF)",
-        type=["ttf", "otf"],
-        key="custom_font_uploader",
-    )
-    if up_font is not None:
-        saved_font = WORK_ROOT / f"user_font_{up_font.name}"
-        saved_font.parent.mkdir(parents=True, exist_ok=True)
-        saved_font.write_bytes(up_font.getbuffer())
-        custom_font_file_path = str(saved_font)
-        st.success(f"تم تفعيل خطك الخاص: {up_font.name}")
+st.markdown(
+    f"""
+    <div class="studio-header" style="background: {active_preset['banner_bg']};">
+        <p>{header_sub_display}</p>
+        <h1>👑 استوديو المونتاج الملكي — {header_main_display}</h1>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-    orientation_label = st.radio(
+# ==============================================================================
+# STEP 1: Template, Orientation, Video Quality (Up to 8K) & Optional Design Drawer
+# ==============================================================================
+st.markdown(
+    '<div class="section-card"><span class="step-badge">1</span><span>القالب والهوية وجودة الفيديو (من 720p حتى 8K Ultra HD)</span></div>',
+    unsafe_allow_html=True,
+)
+
+st.selectbox(
+    "🎭 اختر القالب المناسب لموضوعك (يضبط الألوان والخط والموسيقى تلقائياً):",
+    options=list(IDENTITY_PRESETS.keys()),
+    key="identity_preset_choice",
+    on_change=apply_identity_preset,
+)
+active_preset = IDENTITY_PRESETS[st.session_state["identity_preset_choice"]]
+identity_mode = active_preset["mode"]
+
+top_c1, top_c2 = st.columns(2)
+with top_c1:
+    orientation_label = st.selectbox(
         "📐 اتجاه أبعاد الشاشة",
         options=ORIENTATION_OPTIONS,
         index=0,
     )
     orientation = "portrait" if "طولي" in orientation_label else "landscape"
 
-    st.selectbox(
-        "🎞️ جودة ودقة الفيديو النهائية (من 720p حتى 8K Ultra HD)",
+with top_c2:
+    chosen_res_main = st.selectbox(
+        "🎞️ جودة ودقة الفيديو النهائية",
         options=RES_LABEL_LIST,
-        key="res_sb_key",
-        on_change=_sync_res_from_sb,
+        key="res_main_key",
     )
+    resolution_key = RESOLUTION_LABELS[chosen_res_main]
 
-    chosen_layout_label = st.selectbox(
-        "ستايل الشريط والبطاقة",
-        options=list(LAYOUT_STYLES.keys()),
-        key="layout_label_key",
+target_w, target_h = RESOLUTION_PROFILES[resolution_key][orientation]
+if resolution_key in ("uhd_4k", "uhd_8k"):
+    if os.path.exists("/mount/src"):
+        st.warning("💡 لإنتاج 4K و 8K الفعليين شغّل البرنامج على جهازك الكمبيوتر؛ في الرابط السحابي المجاني يتم التصدير بدقة 2K QHD لحماية الذاكرة.")
+    else:
+        st.info(f"👑 وضع الدقة الفائقة مفعّل ({target_w}×{target_h}) — للشاشات العملاقة والكمبيوتر (وللواتساب والجوال اختر Full HD 1080p).")
+
+with st.expander("🎨 تخصيص الخط العربي الفاخر • الألوان • الفلتر السينمائي • الشعار • الترويسة والخاتمة", expanded=False):
+    d_c1, d_c2 = st.columns(2)
+    with d_c1:
+        chosen_font_label = st.selectbox(
+            "🖋️ نوع الخط العربي الفاخر على الفيديو",
+            options=list(FONT_FAMILY_LABELS.keys()),
+            key="font_label_key",
+        )
+        font_family_key = FONT_FAMILY_LABELS[chosen_font_label]
+
+        chosen_layout_label = st.selectbox(
+            "📺 ستايل الشريط السفلي والبطاقة",
+            options=list(LAYOUT_STYLES.keys()),
+            key="layout_label_key",
+        )
+        layout_style = LAYOUT_STYLES[chosen_layout_label]
+
+    with d_c2:
+        chosen_theme_label = st.selectbox(
+            "🎨 ثيم الألوان الملكية",
+            options=list(THEME_LABELS.keys()),
+            key="theme_label_key",
+        )
+        theme_key = THEME_LABELS[chosen_theme_label]
+
+        chosen_grade_label = st.selectbox(
+            "🎬 الفلتر اللوني لتحسين تصوير الجوال",
+            options=list(COLOR_GRADE_LABELS.keys()),
+            key="grade_label_key",
+        )
+        color_grade_key = COLOR_GRADE_LABELS[chosen_grade_label]
+
+    custom_font_file_path = None
+    up_font = st.file_uploader(
+        "اختياري: ارفع خطاً عربياً خاصاً من جهازك (TTF / OTF)",
+        type=None,
+        key="custom_font_uploader",
     )
-    layout_style = LAYOUT_STYLES[chosen_layout_label]
+    if up_font is not None and Path(up_font.name).suffix.lower() in (".ttf", ".otf"):
+        saved_font = WORK_ROOT / f"user_font_{up_font.name}"
+        saved_font.parent.mkdir(parents=True, exist_ok=True)
+        saved_font.write_bytes(up_font.getbuffer())
+        custom_font_file_path = str(saved_font)
+        st.success(f"تم تفعيل خطك الخاص: {up_font.name}")
 
-    chosen_theme_label = st.selectbox(
-        "🎨 ثيم الألوان الملكية",
-        options=list(THEME_LABELS.keys()),
-        key="theme_label_key",
-    )
-    theme_key = THEME_LABELS[chosen_theme_label]
+    d_c3, d_c4 = st.columns(2)
+    with d_c3:
+        lt_behavior = st.selectbox(
+            "حركة ظهور الشريط السفلي على المشاهد",
+            options=[
+                "📌 ثابت طوال الفيديو (توثيق مستمر)",
+                "✨ ظهور سينمائي ذكي (يظهر بنعومة ثم يفسح الشاشة للمشهد)",
+            ],
+            key="lt_behavior_key",
+        )
+        auto_hide_lt = "ظهور سينمائي ذكي" in lt_behavior
 
-    chosen_grade_label = st.selectbox(
-        "🎬 الفلتر اللوني السينمائي لتحسين تصوير الجوال",
-        options=list(COLOR_GRADE_LABELS.keys()),
-        key="grade_label_key",
-    )
-    color_grade_key = COLOR_GRADE_LABELS[chosen_grade_label]
+        font_size_choice = st.selectbox(
+            "حجم الخط والعناوين على الفيديو",
+            options=["متوسط", "كبير وواضح (موصى به)", "ضخم جداً للجوال"],
+            index=1,
+        )
+        font_scale = {"متوسط": 1.10, "كبير وواضح (موصى به)": 1.35, "ضخم جداً للجوال": 1.52}[font_size_choice]
 
-    lt_behavior = st.radio(
-        "حركة ظهور الشريط السفلي على المشاهد",
-        options=[
-            "📌 ثابت طوال الفيديو (توثيق مستمر)",
-            "✨ ظهور سينمائي ذكي (يظهر بنعومة ثم يفسح الشاشة للمشهد)",
-        ],
-        key="lt_behavior_key",
-    )
-    auto_hide_lt = "ظهور سينمائي ذكي" in lt_behavior
+    with d_c4:
+        photo_sec = st.slider("مدة عرض كل صورة ثابتة (ثوانٍ)", min_value=2, max_value=10, value=4)
+        report_date = st.text_input("التاريخ الظاهر على الفيديو (امسحه لإخفائه)", key="report_date_val")
 
-    with st.expander("✏️ تعديل نصوص الترويسة والتوقيع في الخاتمة بحرية", expanded=(identity_mode != "traffic")):
-        hdr_line1 = st.text_input("السطر العلوي الأول (شاشة البداية)", key="hdr_line1")
-        hdr_line2 = st.text_input("السطر العلوي الثاني (شاشة البداية)", key="hdr_line2")
-        dept_name = st.text_input("اسم الجهة / القناة / الممنتج (في الشارة)", key="dept_name")
-        corner_label = st.text_input("الاسم المختصر في الزاوية العلوية", key="corner_label")
-        outro_main = st.text_input("عبارة الخاتمة الرئيسية", key="outro_main")
-        outro_sub = st.text_input("توقيع المعد / الممنتج في برواز الخاتمة الفخم", key="outro_sub")
-        outro_motto = st.text_input("عبارة ختامية سفلية (اختياري)", key="outro_motto")
+    chk1, chk2 = st.columns(2)
+    with chk1:
+        include_intro = st.checkbox("شاشة بداية ملكية بهالة إضاءة وزخارف (3.5 ثانية)", value=True)
+        include_outro = st.checkbox("شاشة خاتمة ملكية ببرواز توقيع فخم (3 ثوانٍ)", value=True)
+        show_lower_third = st.checkbox("إظهار الشريط السفلي بالعنوان", value=True)
+    with chk2:
+        show_progress_bar = st.checkbox("شريط التقدم الذهبي المتحرك أسفل الفيديو", value=True)
+        enable_transitions = st.checkbox("حركة كاميرا رباعية ومؤثرات انتقالية", value=True)
+        show_scene_numbers = st.checkbox("ترقيم المشاهد تلقائياً", value=(identity_mode == "traffic"))
 
-    report_date = st.text_input("التاريخ الظاهر على الفيديو (امسحه لإخفائه)", key="report_date_val")
-
-    st.markdown("#### 🛡️ الشعار في الزاوية والبداية")
+    st.markdown("**🛡️ خيارات الشعار والترويسة والخاتمة:**")
     saved_traffic_logo = None
     for candidate in ("traffic_logo.png", "traffic_logo.jpg", "traffic_logo.jpeg", "logo.png", "logo.jpeg"):
         p = BASE_DIR / candidate
@@ -513,12 +779,12 @@ with st.sidebar:
             saved_traffic_logo = str(p)
             break
 
-    if identity_mode == "traffic":
-        logo_mode_options = ["شعار المرور المحفوظ", "رفع شعار آخر", "بدون شعار"]
-    else:
-        logo_mode_options = ["شعار نصي أنيق (بدون شعار المرور)", "رفع شعار خاص للقناة أو المناسبة", "بدون شعار"]
-
-    logo_mode = st.radio("خيار الشعار", options=logo_mode_options, index=0)
+    logo_mode_options = (
+        ["شعار المرور المحفوظ", "رفع شعار آخر", "بدون شعار"]
+        if identity_mode == "traffic"
+        else ["شعار نصي أنيق (بدون شعار المرور)", "رفع شعار خاص للقناة أو المناسبة", "بدون شعار"]
+    )
+    logo_mode = st.selectbox("خيار الشعار في الزاوية والبداية", options=logo_mode_options, index=0)
 
     active_logo_path = None
     use_saved_traffic = False
@@ -529,13 +795,13 @@ with st.sidebar:
     elif logo_mode == "شعار المرور المحفوظ":
         use_saved_traffic = True
         active_logo_path = saved_traffic_logo
-        up_tr = st.file_uploader("تحديث شعار المرور (اختياري)", type=["png", "jpg", "jpeg", "webp"], key="tr_logo_up")
+        up_tr = st.file_uploader("تحديث شعار المرور (اختياري)", type=None, key="tr_logo_up")
         if up_tr is not None:
             t_path = BASE_DIR / "traffic_logo.png"
             t_path.write_bytes(up_tr.getbuffer())
             active_logo_path = str(t_path)
     elif "رفع شعار" in logo_mode:
-        up_custom = st.file_uploader("ارفع شعار القناة أو المناسبة (PNG / JPG)", type=["png", "jpg", "jpeg", "webp"], key="custom_logo_up")
+        up_custom = st.file_uploader("ارفع شعار القناة أو المناسبة (صورة PNG / JPG)", type=None, key="custom_logo_up")
         if up_custom is not None:
             c_path = WORK_ROOT / "custom_project_logo.png"
             c_path.parent.mkdir(parents=True, exist_ok=True)
@@ -543,76 +809,152 @@ with st.sidebar:
             active_logo_path = str(c_path)
             st.success("تم تفعيل الشعار المرفوع")
     else:
-        col_em1, col_em2 = st.columns(2)
-        with col_em1:
+        em_c1, em_c2 = st.columns(2)
+        with em_c1:
             st.text_input("كلمة الشعار 1", key="emblem_main")
-        with col_em2:
+        with em_c2:
             st.text_input("كلمة الشعار 2", key="emblem_sub")
 
-    st.markdown("#### ⚙️ إعدادات الحركة والمؤثرات")
-    show_progress_bar = st.checkbox("شريط التقدم الذهبي المتحرك أسفل الفيديو", value=True)
+    tx_c1, tx_c2 = st.columns(2)
+    with tx_c1:
+        st.text_input("السطر العلوي الأول (شاشة البداية)", key="hdr_line1")
+        st.text_input("السطر العلوي الثاني (شاشة البداية)", key="hdr_line2")
+        st.text_input("اسم الجهة / القناة (في الشارة الذهبية)", key="dept_name")
+        st.text_input("الاسم المختصر في الزاوية العلوية", key="corner_label")
+    with tx_c2:
+        st.text_input("عبارة الخاتمة الرئيسية", key="outro_main")
+        st.text_input("توقيع المعد / الممنتج في برواز الخاتمة", key="outro_sub")
+        st.text_input("عبارة ختامية سفلية (اختياري)", key="outro_motto")
 
-    font_size_choice = st.select_slider(
-        "حجم الخط والعناوين على الفيديو",
-        options=["متوسط", "كبير وواضح (موصى به)", "ضخم جداً للجوال"],
-        value="كبير وواضح (موصى به)",
-    )
-    font_scale = {"متوسط": 1.10, "كبير وواضح (موصى به)": 1.35, "ضخم جداً للجوال": 1.52}[font_size_choice]
-
-    photo_sec = st.slider("مدة عرض كل صورة ثابتة (بالثواني)", min_value=2, max_value=10, value=4)
-    enable_transitions = st.checkbox("حركة كاميرا رباعية سينمائية ومؤثرات انتقالية", value=True)
-    dedup_enabled = st.checkbox("استبعاد النسخ المكررة (- Copy) تلقائياً", value=True)
-    include_intro = st.checkbox("شاشة بداية ملكية بهالة إضاءة وزخارف زوايا (3.5 ثانية)", value=True)
-    include_outro = st.checkbox("شاشة خاتمة ملكية ببرواز توقيع فخم (3 ثوانٍ)", value=True)
-    show_lower_third = st.checkbox("إظهار الشريط السفلي بالعنوان", value=True)
-    show_scene_numbers = st.checkbox("ترقيم المشاهد تلقائياً", value=(identity_mode == "traffic"))
-
-# Dynamic Header Banner
-header_sub_display = " • ".join([x for x in [st.session_state.get("hdr_line1", ""), st.session_state.get("hdr_line2", "")] if x.strip()]) or "الإصدار الملكي الفاخر للإخراج المرئي"
-header_main_display = st.session_state.get("dept_name", "") or "استوديو المونتاج الملكي"
+# ==============================================================================
+# STEP 2: Mobile-Proof Video & Photo Uploader + Persistent Scene Basket
+# ==============================================================================
 st.markdown(
-    f"""
-    <div class="studio-header" style="background: {active_preset['banner_bg']};">
-        <p>{header_sub_display}</p>
-        <h1>👑 استوديو المونتاج الملكي الفاخر — {header_main_display}</h1>
-    </div>
-    """,
+    '<div class="section-card"><span class="step-badge">2</span><span>رفع مقاطع الفيديو والصور من الجوال أو الكمبيوتر</span></div>',
     unsafe_allow_html=True,
 )
 
+st.markdown(
+    '<div class="mobile-upload-hint">'
+    '📱 <b>متوافق مع جميع جوالات أندرويد وآيفون:</b> اضغط زر <b>Upload</b> لاختيار الفيديوهات والصور من المعرض أو الملفات '
+    '(يمكنك إضافتها دفعة واحدة أو واحداً تلو الآخر وستُحفظ تلقائياً في قائمة المشاهد أدناه دون فقدان أي مقطع).'
+    '</div>',
+    unsafe_allow_html=True,
+)
+
+dedup_enabled = st.checkbox("استبعاد المقاطع والصور المكررة تلقائياً", value=True)
+
+# type=None prevents mobile Android/iOS browsers & Google Photos picker from silently rejecting videos!
+uploaded_media = st.file_uploader(
+    "اختر مقاطع الفيديو والصور لإضافتها إلى المونتاج",
+    type=None,
+    accept_multiple_files=True,
+    key=f"media_uploader_{st.session_state['uploader_gen']}",
+)
+
+zero_byte_names: List[str] = []
+unsupported_names: List[str] = []
+skipped_dups_now = 0
+
+if uploaded_media:
+    basket_dir = WORK_ROOT / "baskets" / st.session_state["basket_id"]
+    basket_dir.mkdir(parents=True, exist_ok=True)
+
+    for uf in uploaded_media:
+        f_size = int(getattr(uf, "size", 0) or 0)
+        raw_name = getattr(uf, "name", "") or "mobile_media"
+        if f_size <= 0:
+            zero_byte_names.append(raw_name)
+            continue
+
+        fp = _fast_upload_fingerprint(uf)
+        if fp in st.session_state["basket_fingerprints"]:
+            continue
+
+        # Save immediately to disk so mobile memory stays light and clips persist across gallery visits
+        seq = len(st.session_state["scene_basket"]) + 1
+        orig_ext = Path(raw_name).suffix.lower()
+        staged_raw = basket_dir / f"item_{seq:03d}_{uuid.uuid4().hex[:6]}{orig_ext}"
+        uf.seek(0)
+        with open(staged_raw, "wb") as out_f:
+            shutil.copyfileobj(uf, out_f, length=1024 * 1024)
+
+        mime_str = getattr(uf, "type", "") or ""
+        kind, final_staged_path = inspect_mobile_or_pc_media(str(staged_raw), orig_name=raw_name, mime_type=mime_str)
+        if kind is None:
+            try:
+                os.remove(final_staged_path)
+            except Exception:
+                pass
+            unsupported_names.append(raw_name)
+            continue
+
+        if dedup_enabled:
+            st.session_state["basket_fingerprints"].add(fp)
+        else:
+            st.session_state["basket_fingerprints"].add(f"{fp}_{uuid.uuid4().hex[:6]}")
+
+        clean_disp_name = raw_name if Path(raw_name).suffix else f"{raw_name}{Path(final_staged_path).suffix}"
+        st.session_state["scene_basket"].append(
+            {
+                "id": uuid.uuid4().hex[:8],
+                "path": final_staged_path,
+                "kind": kind,
+                "name": clean_disp_name,
+                "size_mb": f_size / (1024 * 1024),
+            }
+        )
+
+if zero_byte_names:
+    st.warning(
+        "⚠️ تنبيه للجوال: المقطع المختار غير محمّل على ذاكرة الهاتف حالياً (موجود في سحابة صور قوقل فقط). "
+        "افتح المقطع في تطبيق المعرض واضغط (تنزيل / حفظ على الجهاز) أولاً، أو اختر مقاطع الفيديو المخزنة على ذاكرة الجوال."
+    )
+if unsupported_names:
+    st.warning(f"تم تجاهل ملفات غير مرئية (ليست فيديو أو صورة): {', '.join(unsupported_names)}")
+
+# Filter out any missing disk entries cleanly
+st.session_state["scene_basket"] = [
+    it for it in st.session_state["scene_basket"] if os.path.exists(str(it["path"]))
+]
+basket_items: List[Dict[str, object]] = st.session_state["scene_basket"]
+
+ordered_basket_items: List[Dict[str, object]] = []
+first_photo_path: Optional[str] = None
+
+if basket_items:
+    vid_cnt = sum(1 for x in basket_items if x["kind"] == "video")
+    img_cnt = sum(1 for x in basket_items if x["kind"] == "image")
+    st.success(
+        f"✅ جاهز في سلة المونتاج: **{len(basket_items)}** مشهد ({vid_cnt} فيديو • {img_cnt} صورة) — يمكنك رفع المزيد وستُضاف فوقها تلقائياً!"
+    )
+
+    labels_map: Dict[str, Dict[str, object]] = {}
+    default_labels: List[str] = []
+    for idx_b, item_b in enumerate(basket_items, start=1):
+        icon_b = "🎬 فيديو" if item_b["kind"] == "video" else "🖼️ صورة"
+        lbl_b = f"{idx_b}. {icon_b} — {item_b['name']} ({item_b['size_mb']:.1f} MB)"
+        labels_map[lbl_b] = item_b
+        default_labels.append(lbl_b)
+        if first_photo_path is None and item_b["kind"] == "image":
+            first_photo_path = str(item_b["path"])
+
+    selected_order = st.multiselect(
+        "ترتيب المشاهد المعتمدة (احذف أي مشهد بعلامة × أو أعد ترتيبه):",
+        options=default_labels,
+        default=default_labels,
+    )
+    ordered_basket_items = [labels_map[k] for k in selected_order if k in labels_map]
+
+    st.button("🗑️ مسح جميع المشاهد والبدء بقائمة جديدة", on_click=handle_clear_basket, use_container_width=True)
+
 # ==============================================================================
-# MAIN STEP 1: Topic & Titles
+# STEP 3: Titles, Calm Music Library & Custom Broadcaster Voiceover
 # ==============================================================================
-st.markdown('<div class="section-card"><b>1️⃣ موضوع الفيديو والعناوين (مع شاشة معاينة فورية للتصميم قبل الإنتاج)</b></div>', unsafe_allow_html=True)
-
-if identity_mode == "sports":
-    mission_options = ["تغطية مباراة أو بطولة كرة قدم", "ملخص أهداف ولقطات كروية", "✍️ كتابة مسمى نوع مخصص بحرية"]
-elif identity_mode == "tourism":
-    mission_options = ["أجواء أمطار وطبيعة خلابة", "جولة سياحية ومناظر طبيعية", "✍️ كتابة مسمى نوع مخصص بحرية"]
-elif identity_mode == "celebration":
-    mission_options = ["حفل تكريم واحتفاء", "مناسبة اجتماعية وأفراح", "✍️ كتابة مسمى نوع مخصص بحرية"]
-elif identity_mode in ("gov", "charity", "media"):
-    mission_options = ["تغطية إعلامية وتوثيق مرئي", "مبادرة وبرنامج ميداني", "حفل أو افتتاح", "✍️ كتابة مسمى نوع مخصص بحرية"]
-else:
-    mission_options = [
-        "تغطية مشاركة مرورية في فعالية أو افتتاح رسمي",
-        "حملة ميدانية مرورية",
-        "تنظيم وتسهيل حركة السير",
-        "مباشرة حادث مروري",
-        "رصد وضبط مخالفات",
-        "✍️ كتابة مسمى نوع مخصص بحرية",
-    ]
-
-col_m1, col_m2 = st.columns([1, 2])
-with col_m1:
-    selected_mission = st.selectbox("نوع التغطية أو المونتاج", options=mission_options, key="selected_mission_key")
-    if selected_mission == "✍️ كتابة مسمى نوع مخصص بحرية":
-        st.text_input("اكتب نوع المونتاج المخصص", value="تغطية خاصة", key="custom_mission_key")
-
-with col_m2:
-    st.text_input("اكتب تفاصيل الموضوع أو المناسبة", placeholder="اكتب اسم المناسبة أو الموقع أو البطولة...", key="quick_notes_key")
-
-st.button("✨ توليد العناوين ونص التعليق تلقائياً حسب القالب المختار", on_click=handle_generate_copy)
+st.markdown(
+    '<div class="section-card"><span class="step-badge">3</span><span>العنوان والموسيقى الهادئة وصوت المذيع</span></div>',
+    unsafe_allow_html=True,
+)
 
 c_txt1, c_txt2 = st.columns([3, 2])
 with c_txt1:
@@ -620,18 +962,42 @@ with c_txt1:
 with c_txt2:
     subtitle_val = st.text_input("النص الفرعي أسفل الشريط (حر التعديل)", key="report_subtitle")
 
-# ==============================================================================
-# MAIN STEP 2: Diverse Calm Music Library + Dynamic TV Mixer + Custom Voiceover
-# ==============================================================================
-st.markdown('<div class="section-card"><b>2️⃣ المكساج الصوتي التلفزيوني الذكي + الموسيقى الهادئة + نص المذيع</b></div>', unsafe_allow_html=True)
+with st.expander("✨ صياغة تلقائية سريعة للعنوان ونص المذيع حسب موضوعك (اختياري)", expanded=False):
+    if identity_mode == "sports":
+        mission_options = ["تغطية مباراة أو بطولة كرة قدم", "ملخص أهداف ولقطات كروية", "✍️ كتابة مسمى نوع مخصص بحرية"]
+    elif identity_mode == "tourism":
+        mission_options = ["أجواء أمطار وطبيعة خلابة", "جولة سياحية ومناظر طبيعية", "✍️ كتابة مسمى نوع مخصص بحرية"]
+    elif identity_mode == "celebration":
+        mission_options = ["حفل تكريم واحتفاء", "مناسبة اجتماعية وأفراح", "✍️ كتابة مسمى نوع مخصص بحرية"]
+    elif identity_mode in ("gov", "charity", "media"):
+        mission_options = ["تغطية إعلامية وتوثيق مرئي", "مبادرة وبرنامج ميداني", "حفل أو افتتاح", "✍️ كتابة مسمى نوع مخصص بحرية"]
+    else:
+        mission_options = [
+            "تغطية مشاركة مرورية في فعالية أو افتتاح رسمي",
+            "حملة ميدانية مرورية",
+            "تنظيم وتسهيل حركة السير",
+            "مباشرة حادث مروري",
+            "رصد وضبط مخالفات",
+            "✍️ كتابة مسمى نوع مخصص بحرية",
+        ]
 
-audio_choice = st.radio(
-    "اختر نمط الصوت والمكساج (في وضع المذيع + الموسيقى تنخفض الموسيقى وقت القراءة وترتفع بنعومة بعدها تلقائياً):",
+    col_m1, col_m2 = st.columns(2)
+    with col_m1:
+        selected_mission = st.selectbox("نوع التغطية أو المونتاج", options=mission_options, key="selected_mission_key")
+        if selected_mission == "✍️ كتابة مسمى نوع مخصص بحرية":
+            st.text_input("اكتب نوع المونتاج المخصص", value="تغطية خاصة", key="custom_mission_key")
+    with col_m2:
+        st.text_input("اكتب اسم المناسبة أو الموقع أو البطولة", placeholder="مثال: أمطار جبال الحُرَّث / بطولة المقطابة...", key="quick_notes_key")
+
+    st.button("✨ توليد العنوان ونص التعليق تلقائياً", on_click=handle_generate_copy, use_container_width=True)
+
+audio_choice = st.selectbox(
+    "🎙️ اختر نمط الصوت والموسيقى للفيديو:",
     options=[
         "🎵 موسيقى هادئة من المكتبة المدمجة فقط (بدون مذيع — فخم للطبيعة والمناسبات)",
-        "🎙️ مكساج تلفزيوني ذكي: قراءة المذيع + موسيقى خلفية ترتفع بنعومة بعد انتهاء الكلام",
+        "🎙️ مكساج تلفزيوني ذكي: قراءة المذيع + موسيقى خلفية ترتفع بنعومة بعد الكلام",
         "🎙️ قراءة النص المكتوب بصوت المذيع فقط (بدون موسيقى)",
-        "🎤 رفع تسجيل صوتي بصوتك من الجوال + مكساج موسيقى خلفية ذكي",
+        "🎤 رفع تسجيل صوتي بصوتك من الجوال أو الواتساب + موسيقى خلفية",
         "🔊 الصوت الأصلي للمقاطع + موسيقى خلفية هادئة خفيفة",
         "🔊 الصوت الأصلي للمقاطع فقط",
         "🔇 صامت تماماً",
@@ -655,68 +1021,60 @@ else:
     audio_mode = "mute"
 
 chosen_music_path = None
-music_vol = 0.36
+music_vol = 0.38
 
 if audio_mode in ("music_only", "vo_with_music", "original_with_music", "custom_vo_with_music"):
-    st.markdown("#### 🎼 اختر الموسيقى الهادئة واستمع إليها فوراً:")
-    mus_c1, mus_c2, mus_c3 = st.columns([2, 1, 2])
+    mus_c1, mus_c2 = st.columns([2, 1])
     with mus_c1:
         selected_track_label = st.selectbox(
-            "مكتبة الموسيقى المدمجة (5 مقطوعات استوديو جاهزة)",
+            "🎼 اختر الموسيقى الهادئة من المكتبة (5 مقطوعات استوديو جاهزة):",
             options=MUSIC_TRACK_NAMES,
             key="selected_music_key",
         )
         lib_track_path = MUSIC_LIBRARY[selected_track_label]
         if lib_track_path.exists():
-            st.audio(str(lib_track_path), format="audio/mp3")
             chosen_music_path = str(lib_track_path)
-
     with mus_c2:
         music_vol_pct = st.slider("مستوى صوت الموسيقى (%)", min_value=8, max_value=85, value=38, step=2)
         music_vol = music_vol_pct / 100.0
 
-    with mus_c3:
+    # On-demand audio preview keeps mobile 4G/5G reruns instantaneous!
+    if chosen_music_path and st.checkbox("🎧 استماع للموسيقى المختارة قبل الدمج", value=False):
+        st.audio(chosen_music_path, format="audio/mp3")
+
+    with st.expander("📂 أو ارفع موسيقى / شيلة خاصة من جوالك أو جهازك (اختياري)", expanded=False):
         uploaded_music = st.file_uploader(
-            "أو ارفع موسيقى / شيلة خاصة من جهازك (MP3 / WAV / M4A) — اختياري",
-            type=["mp3", "wav", "m4a", "aac", "ogg"],
+            "اختر ملفاً صوتياً من جهازك (MP3 / M4A / WAV / OGG / OPUS)",
+            type=None,
             key="custom_music_uploader",
         )
-        if uploaded_music is not None:
+        if uploaded_music is not None and getattr(uploaded_music, "size", 0) > 0:
             ext_m = Path(uploaded_music.name).suffix.lower() or ".mp3"
             saved_m = WORK_ROOT / f"custom_music{ext_m}"
             saved_m.parent.mkdir(parents=True, exist_ok=True)
             saved_m.write_bytes(uploaded_music.getbuffer())
             chosen_music_path = str(saved_m)
-            st.success(f"تم اختيار ملفك الصوتي: {uploaded_music.name}")
+            st.success(f"تم تفعيل ملفك الصوتي: {uploaded_music.name}")
 
 voice_name = "ar-OM-AbdullahNeural"
 speech_rate_val = "+0%"
 approved_vo_path = None
 
 if audio_mode in ("vo_with_music", "vo_only"):
-    st.markdown("#### 🎙️ كتابة النص الصوتي وتجربة صوت المذيع:")
     v_col1, v_col2 = st.columns([3, 2])
     with v_col1:
-        top_bar_c1, top_bar_c2 = st.columns([3, 1])
-        with top_bar_c1:
-            st.markdown("**✍️ اكتب هنا أي نص تريده وسيقرأه المذيع بالصوت:**")
-        with top_bar_c2:
-            st.button("🧹 مسح النص للكتابة من الصفر", on_click=handle_clear_vo, use_container_width=True)
-
+        st.markdown("**✍️ اكتب النص الذي سيقرأه المذيع بالصوت:**")
         script_val = st.text_area(
             "مربع كتابة نص التعليق الصوتي",
             key="voiceover_script",
-            height=175,
+            height=145,
             label_visibility="collapsed",
             placeholder="اكتب هنا النص الذي تريد من المذيع قراءته بالصوت...",
         )
+        st.button("🧹 مسح النص للكتابة من الصفر", on_click=handle_clear_vo, use_container_width=True)
 
     with v_col2:
-        voice_label = st.selectbox(
-            "اختر صوت المذيع",
-            options=list(VOICES_CATALOG.keys()),
-            index=0,
-        )
+        voice_label = st.selectbox("اختر صوت المذيع", options=list(VOICES_CATALOG.keys()), index=0)
         voice_name = VOICES_CATALOG[voice_label]
 
         rate_label = st.selectbox(
@@ -732,98 +1090,54 @@ if audio_mode in ("vo_with_music", "vo_only"):
         preview_mp3 = preview_dir / f"vo_clean_{current_sig}.mp3"
 
         just_clicked_preview = False
-        if st.button("🔊 سماع قراءة النص بصوت المذيع الآن", type="primary", use_container_width=True):
+        if st.button("🔊 سماع قراءة النص بصوت المذيع الآن", use_container_width=True):
             if not script_val.strip():
                 st.warning("اكتب النص أولاً في المربع ثم اضغط سماع الصوت.")
             else:
-                with st.spinner("جاري قراءة النص المكتوب بصوت المذيع..."):
-                    ok = generate_arabic_voiceover(
+                with st.spinner("جاري توليد صوت المذيع..."):
+                    if generate_arabic_voiceover(
                         text=script_val,
                         out_mp3=str(preview_mp3),
                         voice=voice_name,
                         speech_rate=speech_rate_val,
-                    )
-                    if ok:
+                    ):
                         just_clicked_preview = True
                     else:
                         st.error("تعذر توليد الصوت — تأكد من اتصال الإنترنت.")
 
         if script_val.strip() and preview_mp3.exists() and preview_mp3.stat().st_size > 800:
             approved_vo_path = str(preview_mp3)
-            st.success("🎧 استمع للتسجيل الجاهز (معتمد للفيديو):")
+            st.success("🎧 التسجيل الصوتي جاهز ومعتمد للفيديو:")
             st.audio(str(preview_mp3), format="audio/mp3", autoplay=just_clicked_preview)
 
 elif audio_mode == "custom_vo_with_music":
     up_vo_rec = st.file_uploader(
-        "🎤 ارفع تسجيلك الصوتي من الجوال أو الواتساب (MP3 / M4A / WAV / OGG)",
-        type=["mp3", "m4a", "wav", "ogg", "aac"],
+        "🎤 ارفع تسجيلك الصوتي من الجوال أو الواتساب (يدعم MP3 / M4A / OGG / OPUS / WAV)",
+        type=None,
         key="user_voice_rec",
     )
-    if up_vo_rec is not None:
-        raw_rec = WORK_ROOT / f"raw_user_vo_{up_vo_rec.name}"
+    if up_vo_rec is not None and getattr(up_vo_rec, "size", 0) > 0:
+        ext_v = Path(up_vo_rec.name).suffix.lower() or ".m4a"
+        raw_rec = WORK_ROOT / f"raw_user_vo{ext_v}"
         mastered_rec = WORK_ROOT / "mastered_user_vo.mp3"
         raw_rec.write_bytes(up_vo_rec.getbuffer())
         if master_broadcast_voice_audio(str(raw_rec), str(mastered_rec)):
             approved_vo_path = str(mastered_rec)
             st.success("🎧 تم تصفية وتفخيم تسجيلك الصوتي بنجاح:")
             st.audio(str(mastered_rec))
+        else:
+            st.error("تعذر قراءة الملف الصوتي — تأكد من اختيار تسجيل صوتي صالح.")
 
 # ==============================================================================
-# MAIN STEP 3: Upload Videos & Photos + Instant Live Studio Monitor Preview!
+# STEP 4: Fast Cached Preview + Render & Save to Mobile / PC
 # ==============================================================================
 st.markdown(
-    '<div class="section-card"><b>3️⃣ رفع مقاطع الفيديو والصور + شاشة المعاينة الفورية للقالب والخط والفلتر</b></div>',
+    '<div class="section-card"><span class="step-badge">4</span><span>معاينة التصميم وإنتاج وحفظ الفيديو للجوال أو الكمبيوتر</span></div>',
     unsafe_allow_html=True,
 )
 
-uploaded_media = st.file_uploader(
-    "اختر مقاطع الفيديو والصور المراد دمجها",
-    type=["mp4", "mov", "mkv", "avi", "webm", "m4v", "jpg", "jpeg", "png", "webp"],
-    accept_multiple_files=True,
-)
-
-ordered_uploads = []
-first_photo_bytes = None
-if uploaded_media:
-    unique_files = []
-    skipped_dups = 0
-    seen_hashes = set()
-
-    for uf in uploaded_media:
-        if dedup_enabled:
-            digest = hashlib.md5(uf.getbuffer()).hexdigest()
-            if digest in seen_hashes:
-                skipped_dups += 1
-                continue
-            seen_hashes.add(digest)
-        unique_files.append(uf)
-        if first_photo_bytes is None and Path(uf.name).suffix.lower() in IMAGE_EXTS:
-            first_photo_bytes = bytes(uf.getbuffer())
-
-    if skipped_dups > 0:
-        st.warning(f"تم استبعاد **{skipped_dups}** ملف مكرر (`Copy`) تلقائياً! الصافي: **{len(unique_files)}** مشهد.")
-    else:
-        st.info(f"تم إرفاق **{len(unique_files)}** مشهد جاهز للإخراج السينمائي.")
-
-    labels_map = {}
-    default_labels = []
-    for i, uf in enumerate(unique_files, start=1):
-        ext = Path(uf.name).suffix.lower()
-        kind_ar = "🎬 فيديو" if ext in VIDEO_EXTS else "🖼️ صورة"
-        size_mb = uf.size / (1024 * 1024)
-        lbl = f"{i}. {kind_ar} — {uf.name} ({size_mb:.1f} MB)"
-        labels_map[lbl] = uf
-        default_labels.append(lbl)
-
-    selected_order = st.multiselect(
-        "ترتيب المشاهد (احذف أو أعد الإضافة لتغيير الترتيب)",
-        options=default_labels,
-        default=default_labels,
-    )
-    ordered_uploads = [labels_map[k] for k in selected_order]
-
-with st.expander("👁️ معاينة حية فورية لشكل شاشة البداية الملكية والخط المتصل والفلتر قبل بدء المونتاج", expanded=True):
-    pv_intro, pv_scene = generate_live_studio_preview(
+with st.expander("👁️ اضغط لمعاينة شكل شاشة البداية والشريط والخط قبل بدء الإنتاج", expanded=False):
+    pv_intro_bytes, pv_scene_bytes = _cached_live_preview(
         orientation=orientation,
         title=title_val,
         subtitle=subtitle_val,
@@ -844,39 +1158,25 @@ with st.expander("👁️ معاينة حية فورية لشكل شاشة ال�
         font_scale=font_scale,
         font_family_key=font_family_key,
         custom_font_path=custom_font_file_path,
-        sample_image_bytes=first_photo_bytes,
+        sample_image_path=first_photo_path,
     )
     pcol1, pcol2 = st.columns(2)
     with pcol1:
-        st.caption("👑 معاينة شاشة البداية الملكية (زخارف الزوايا وهالة الإضاءة والخط المتصل):")
-        st.image(pv_intro, use_container_width=True)
+        st.caption("👑 شاشة البداية الملكية:")
+        st.image(pv_intro_bytes, use_container_width=True)
     with pcol2:
-        st.caption("🎬 معاينة شكل الشريط والفلتر السينمائي وشريط التقدم الذهبي على المشهد:")
-        st.image(pv_scene, use_container_width=True)
+        st.caption("🎬 شكل الشريط والفلتر على المشهد:")
+        st.image(pv_scene_bytes, use_container_width=True)
 
-# ==============================================================================
-# MAIN STEP 4: Resolution Selection (Up to 8K Ultra HD) & Render / Download
-# ==============================================================================
-st.markdown('<div class="section-card"><b>4️⃣ اختيار جودة ودقة الفيديو (حتى 8K Ultra HD) وبدء الإخراج والتحميل المباشر</b></div>', unsafe_allow_html=True)
+if len(ordered_basket_items) == 0:
+    st.info("⬆️ ارفع مقطع فيديو واحداً أو صورة واحدة على الأقل في الخطوة (2) لتفعيل زر إنتاج الفيديو.")
 
-chosen_res_main = st.selectbox(
-    "🎞️ اختر جودة ودقة الفيديو النهائية قبل الإنتاج (من HD 720p حتى 8K Ultra HD):",
-    options=RES_LABEL_LIST,
-    key="res_main_key",
-    on_change=_sync_res_from_main,
-)
-resolution_key = RESOLUTION_LABELS[chosen_res_main]
-target_w, target_h = RESOLUTION_PROFILES[resolution_key][orientation]
-
-if resolution_key in ("uhd_4k", "uhd_8k"):
-    if os.path.exists("/mount/src"):
-        st.warning("💡 لإنتاج 4K و 8K الفعليين استخدم البرنامج على جهازك الكمبيوتر (localhost:8501)؛ في الرابط السحابي المجاني سيتم التصدير بدقة 2K QHD لحماية ذاكرة السيرفر.")
-    else:
-        st.info(
-            f"👑 وضع الدقة الفائقة مفعّل على جهازك ({target_w}×{target_h} بكسل) — مثالي للشاشات العملاقة والكمبيوتر واليوتيوب والأرشفة (ملاحظة: لإرسال المقطع عبر الواتساب يُنصح باختيار Full HD 1080p)."
-        )
-
-if st.button(f"👑 بدء الإخراج السينمائي الفاخر وإنتاج الفيديو الآن ({target_w}×{target_h})", type="primary", disabled=(len(ordered_uploads) == 0)):
+if st.button(
+    f"👑 بدء الإخراج السينمائي وإنتاج الفيديو الآن ({target_w}×{target_h})",
+    type="primary",
+    disabled=(len(ordered_basket_items) == 0),
+    use_container_width=True,
+):
     prog_bar = st.progress(0.0, text="جاري تشغيل الاستوديو الملكي...")
 
     try:
@@ -890,32 +1190,25 @@ if st.button(f"👑 بدء الإخراج السينمائي الفاخر وإن
 
         safe_date = (report_date or today_str).replace("/", "-").replace("\\", "-").replace(" ", "_")
         ts_suffix = datetime.datetime.now().strftime("%H%M%S")
-        res_tag = resolution_key.replace("fhd_whatsapp", "1080p").replace("fhd_pro", "1080p_pro").replace("uhd_", "").replace("qhd_", "").replace("hd_", "")
+        res_tag = (
+            resolution_key.replace("fhd_whatsapp", "1080p")
+            .replace("fhd_pro", "1080p_pro")
+            .replace("uhd_", "")
+            .replace("qhd_", "")
+            .replace("hd_", "")
+        )
         final_filename = f"luxury_montage_{res_tag}_{safe_date}_{ts_suffix}.mp4"
         final_output_path = exports_dir / final_filename
 
-        media_items = []
-        for uf in ordered_uploads:
-            ext = Path(uf.name).suffix.lower()
-            kind = "video" if ext in VIDEO_EXTS else "image"
-
-            def make_materializer(uploaded_obj, extension):
-                def _materialize(tmp_dir: Path, scene_idx: int) -> Path:
-                    dst = tmp_dir / f"raw_{scene_idx:03d}{extension}"
-                    uploaded_obj.seek(0)
-                    with open(dst, "wb") as out_f:
-                        shutil.copyfileobj(uploaded_obj, out_f, length=1024 * 1024)
-                    return dst
-                return _materialize
-
-            media_items.append(
-                {
-                    "materialize": make_materializer(uf, ext),
-                    "kind": kind,
-                    "name": uf.name,
-                    "duration": float(photo_sec),
-                }
-            )
+        media_items = [
+            {
+                "path": str(item["path"]),
+                "kind": str(item["kind"]),
+                "name": str(item["name"]),
+                "duration": float(photo_sec),
+            }
+            for item in ordered_basket_items
+        ]
 
         def update_ui(pct: float, message: str) -> None:
             prog_bar.progress(pct, text=message)
@@ -961,7 +1254,7 @@ if st.button(f"👑 بدء الإخراج السينمائي الفاخر وإن
             show_lower_third=show_lower_third,
             show_scene_numbers=show_scene_numbers,
             custom_logo_path=active_logo_path,
-            delete_inputs_after_encode=True,
+            delete_inputs_after_encode=False,
             progress_callback=update_ui,
         )
 
@@ -990,15 +1283,16 @@ if "last_rendered_mp4" in st.session_state and os.path.exists(st.session_state["
     file_size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
 
     st.success(
-        f"✅ اكتمل الإخراج السينمائي الفاخر بدقة ({meta.get('width', '')}×{meta.get('height', '')})! (المشاهد: {meta.get('scenes_count', '-')} • المدة: {meta.get('duration', 0):.1f} ثانية • الحجم: {file_size_mb:.1f} MB)"
+        f"✅ اكتمل إنتاج الفيديو بنجاح بدقة ({meta.get('width', '')}×{meta.get('height', '')})! "
+        f"(المشاهد: {meta.get('scenes_count', '-')} • المدة: {meta.get('duration', 0):.1f} ثانية • الحجم: {file_size_mb:.1f} MB)"
     )
 
     if st.session_state.get("last_desktop_copy"):
-        st.info(f"💻 تم حفظ نسخة مباشرة على سطح المكتب تلقائياً في:\n`{st.session_state['last_desktop_copy']}`")
+        st.info(f"💻 تم حفظ نسخة تلقائياً على سطح المكتب:\n`{st.session_state['last_desktop_copy']}`")
 
     with open(mp4_path, "rb") as f_stream:
         st.download_button(
-            label=f"⬇️ تحميل الفيديو الفاخر ({meta.get('width', '')}×{meta.get('height', '')} — {file_size_mb:.1f} MB)",
+            label=f"⬇️ حفظ وتحميل الفيديو للجوال والواتساب ({file_size_mb:.1f} MB)",
             data=f_stream,
             file_name=dl_name,
             mime="video/mp4",
@@ -1007,8 +1301,6 @@ if "last_rendered_mp4" in st.session_state and os.path.exists(st.session_state["
         )
 
     if file_size_mb <= 90 and int(meta.get("width", 1080)) <= 2560 and int(meta.get("height", 1920)) <= 2560:
-        prev_col1, prev_col2, prev_col3 = st.columns([1, 2, 1])
-        with prev_col2:
-            st.video(mp4_path)
+        st.video(mp4_path)
     else:
-        st.caption("تم إنتاج الفيديو بدقة فائقة — اضغط زر التحميل أعلاه لحفظه مباشرة في جهازك أو مشاهدته بمشغل سطح المكتب.")
+        st.caption("تم إنتاج الفيديو بدقة فائقة — اضغط زر الحفظ والتحميل أعلاه لتنزيله مباشرة إلى جهازك.")
