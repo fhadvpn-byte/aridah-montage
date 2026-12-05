@@ -52,6 +52,45 @@ COLOR_GRADES = {
     },
 }
 
+RESOLUTION_PROFILES = {
+    "hd_720": {
+        "label": "⚡ HD 720p — خفيف وسريع جداً للإنترنت الضعيف (1280×720)",
+        "portrait": (720, 1280),
+        "landscape": (1280, 720),
+        "flags": ["-c:v", "libx264", "-preset", "superfast", "-profile:v", "main", "-level", "3.1", "-crf", "22", "-maxrate", "2500k", "-bufsize", "5000k", "-pix_fmt", "yuv420p", "-r", "30"],
+    },
+    "fhd_whatsapp": {
+        "label": "📱 Full HD 1080p — متوافق مع الواتساب والجوال (1920×1080 — موصى به)",
+        "portrait": (1080, 1920),
+        "landscape": (1920, 1080),
+        "flags": ["-c:v", "libx264", "-preset", "superfast", "-profile:v", "main", "-level", "4.0", "-crf", "21", "-maxrate", "3800k", "-bufsize", "7600k", "-pix_fmt", "yuv420p", "-r", "30"],
+    },
+    "fhd_pro": {
+        "label": "💎 Full HD+ 1080p Pro — نقاء أرشيفي فائق بدون ضغط (1920×1080)",
+        "portrait": (1080, 1920),
+        "landscape": (1920, 1080),
+        "flags": ["-c:v", "libx264", "-preset", "superfast", "-profile:v", "high", "-level", "4.2", "-crf", "17", "-pix_fmt", "yuv420p", "-r", "30"],
+    },
+    "qhd_2k": {
+        "label": "🖥️ 2K QHD (1440p) — فائق الوضوح للشاشات الحديثة (2560×1440)",
+        "portrait": (1440, 2560),
+        "landscape": (2560, 1440),
+        "flags": ["-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30"],
+    },
+    "uhd_4k": {
+        "label": "🎬 4K Ultra HD (2160p) — دقة سينمائية فائقة (3840×2160)",
+        "portrait": (2160, 3840),
+        "landscape": (3840, 2160),
+        "flags": ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30"],
+    },
+    "uhd_8k": {
+        "label": "👑 8K Ultra HD (4320p) — أقصى دقة خرافية (7680×4320)",
+        "portrait": (4320, 7680),
+        "landscape": (7680, 4320),
+        "flags": ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30"],
+    },
+}
+
 WORK_ROOT = BASE_DIR / "temp_work"
 WORK_ROOT.mkdir(exist_ok=True)
 
@@ -182,13 +221,94 @@ def set_active_video_font(font_key: str = "kufi_royal", custom_font_path: Option
     _CUSTOM_FONT_FILE = custom_font_path if (custom_font_path and os.path.exists(custom_font_path)) else None
 
 
+def patch_font_arabic_cmap_if_needed(ttf_path: str) -> None:
+    """Ensure any downloaded/uploaded OpenType Arabic font has full U+FE70..U+FEFC cmap entries for Windows Pillow!"""
+    marker = Path(f"{ttf_path}.cmap_ok")
+    if marker.exists():
+        return
+    try:
+        from fontTools.ttLib import TTFont
+        tt = TTFont(ttf_path)
+        best_cmap = tt.getBestCmap() or {}
+        if 0xFE97 in best_cmap and 0xFEE3 in best_cmap and 0xFEFB in best_cmap:
+            marker.write_text("ok", encoding="utf-8")
+            return
+        glyph_set = set(tt.getGlyphOrder())
+        subst_maps: Dict[str, Dict[str, str]] = {"<initial>": {}, "<medial>": {}, "<final>": {}}
+        lig_maps: Dict[Tuple[str, str], str] = {}
+        if "GSUB" in tt:
+            gsub = tt["GSUB"].table
+            tag_to_form = {"init": "<initial>", "medi": "<medial>", "fina": "<final>"}
+            for frec in gsub.FeatureList.FeatureRecord:
+                tag = frec.FeatureTag
+                if tag in tag_to_form:
+                    for lidx in frec.Feature.LookupListIndex:
+                        lk = gsub.LookupList.Lookup[lidx]
+                        for st in lk.SubTable:
+                            s = st.ExtSubTable if lk.LookupType == 7 else st
+                            if hasattr(s, "mapping"):
+                                for k, v in s.mapping.items():
+                                    subst_maps[tag_to_form[tag]].setdefault(k, v)
+            for lk in gsub.LookupList.Lookup:
+                for st in lk.SubTable:
+                    s = st.ExtSubTable if lk.LookupType == 7 else st
+                    if hasattr(s, "ligatures"):
+                        for first_g, lig_list in s.ligatures.items():
+                            for lig in lig_list:
+                                if len(lig.Component) == 1:
+                                    lig_maps.setdefault((first_g, lig.Component[0]), lig.LigGlyph)
+        for gname in glyph_set:
+            m = re.match(r"^uni([0-9A-Fa-f]{4})$", gname)
+            if m:
+                cp = int(m.group(1), 16)
+                if 0xFB50 <= cp <= 0xFEFF:
+                    for table in tt["cmap"].tables:
+                        if table.isUnicode() and (table.format != 4 or cp <= 0xFFFF):
+                            table.cmap[cp] = gname
+        for cp in range(0xFE70, 0xFEFD):
+            dec = unicodedata.decomposition(chr(cp))
+            if not dec.startswith("<"):
+                continue
+            tag_part, rest = dec.split(">", 1)
+            tag_part += ">"
+            hex_codes = [int(x, 16) for x in rest.strip().split()]
+            target_glyph = None
+            if len(hex_codes) == 1:
+                base_g = best_cmap.get(hex_codes[0])
+                if base_g:
+                    target_glyph = base_g if tag_part == "<isolated>" else subst_maps.get(tag_part, {}).get(base_g, base_g)
+            elif len(hex_codes) == 2 and hex_codes[0] == 0x0644:
+                lam_base = best_cmap.get(hex_codes[0])
+                alef_base = best_cmap.get(hex_codes[1])
+                if lam_base and alef_base:
+                    lam_init = subst_maps["<initial>"].get(lam_base, lam_base)
+                    lam_med = subst_maps["<medial>"].get(lam_base, lam_base)
+                    alef_fin = subst_maps["<final>"].get(alef_base, alef_base)
+                    if tag_part == "<final>":
+                        target_glyph = lig_maps.get((lam_med, alef_fin)) or lig_maps.get((lam_med, alef_base)) or lig_maps.get((lam_init, alef_fin))
+                    else:
+                        target_glyph = lig_maps.get((lam_init, alef_fin)) or lig_maps.get((lam_init, alef_base))
+            if target_glyph:
+                for table in tt["cmap"].tables:
+                    if table.isUnicode() and (table.format != 4 or cp <= 0xFFFF):
+                        table.cmap[cp] = target_glyph
+        tt.save(ttf_path)
+        marker.write_text("patched", encoding="utf-8")
+    except Exception:
+        pass
+
+
 def ensure_arabic_font(bold: bool = True) -> str:
     if _CUSTOM_FONT_FILE and os.path.exists(_CUSTOM_FONT_FILE):
+        if not HAS_RAQM:
+            patch_font_arabic_cmap_if_needed(_CUSTOM_FONT_FILE)
         return _CUSTOM_FONT_FILE
 
     spec = VIDEO_FONTS_CATALOG.get(_ACTIVE_FONT_CHOICE, VIDEO_FONTS_CATALOG["kufi_royal"])
     cached_font = ASSETS_DIR / spec["local"]
     if cached_font.exists() and cached_font.stat().st_size > 20_000:
+        if not HAS_RAQM:
+            patch_font_arabic_cmap_if_needed(str(cached_font))
         return str(cached_font)
 
     if spec.get("url"):
@@ -196,6 +316,8 @@ def ensure_arabic_font(bold: bool = True) -> str:
             resp = requests.get(spec["url"], timeout=7)
             if resp.status_code == 200 and len(resp.content) > 20_000:
                 cached_font.write_bytes(resp.content)
+                if not HAS_RAQM:
+                    patch_font_arabic_cmap_if_needed(str(cached_font))
                 return str(cached_font)
         except Exception:
             pass
@@ -242,6 +364,86 @@ def load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
     return load_backup_font(size)
 
 
+# Pure-Python Arabic presentation-form lookup (built dynamically from Unicode tables for 100% zero-fail fallback)
+_AR_FORMS_MAP: Dict[int, Dict[str, int]] = {}
+_LAM_ALEF_MAP: Dict[int, Tuple[int, int]] = {
+    0x0622: (0xFEF5, 0xFEF6),
+    0x0623: (0xFEF7, 0xFEF8),
+    0x0625: (0xFEF9, 0xFEFA),
+    0x0627: (0xFEFB, 0xFEFC),
+}
+for _cp in range(0xFE80, 0xFEFD):
+    _dec = unicodedata.decomposition(chr(_cp))
+    if _dec.startswith("<"):
+        _t, _r = _dec.split(">", 1)
+        _t += ">"
+        _codes = [int(x, 16) for x in _r.strip().split()]
+        if len(_codes) == 1:
+            _AR_FORMS_MAP.setdefault(_codes[0], {})[_t] = _cp
+
+_RIGHT_ONLY_JOINERS = {
+    0x0621, 0x0622, 0x0623, 0x0624, 0x0625, 0x0627, 0x0629,
+    0x062F, 0x0630, 0x0631, 0x0632, 0x0648, 0x0649,
+}
+
+
+def _is_harakat(ch: str) -> bool:
+    o = ord(ch)
+    return (0x064B <= o <= 0x065F) or o == 0x0670
+
+
+def _builtin_shape_and_bidi_arabic(text: str) -> str:
+    """Zero-dependency Arabic presentation-form shaper + RTL visual ordering fallback."""
+    clean = [ch for ch in text if not _is_harakat(ch)]
+    shaped: List[str] = []
+    i = 0
+    n = len(clean)
+
+    def _joins_left(c: str) -> bool:
+        o = ord(c)
+        return (o == 0x0640) or (o in _AR_FORMS_MAP and o not in _RIGHT_ONLY_JOINERS)
+
+    def _joins_right(c: str) -> bool:
+        o = ord(c)
+        return (o == 0x0640) or (o in _AR_FORMS_MAP and o != 0x0621)
+
+    while i < n:
+        ch = clean[i]
+        o = ord(ch)
+        prev_joins = i > 0 and _joins_left(clean[i - 1])
+        # Lam-Alef ligature
+        if o == 0x0644 and i + 1 < n and ord(clean[i + 1]) in _LAM_ALEF_MAP:
+            iso_la, fin_la = _LAM_ALEF_MAP[ord(clean[i + 1])]
+            shaped.append(chr(fin_la if prev_joins else iso_la))
+            i += 2
+            continue
+        forms = _AR_FORMS_MAP.get(o)
+        if not forms:
+            shaped.append(ch)
+            i += 1
+            continue
+        next_joins = (i + 1 < n) and _joins_left(ch) and _joins_right(clean[i + 1])
+        prev_ok = prev_joins and _joins_right(ch)
+        if prev_ok and next_joins and "<medial>" in forms:
+            shaped.append(chr(forms["<medial>"]))
+        elif prev_ok and "<final>" in forms:
+            shaped.append(chr(forms["<final>"]))
+        elif next_joins and "<initial>" in forms:
+            shaped.append(chr(forms["<initial>"]))
+        else:
+            shaped.append(ch)
+        i += 1
+
+    s_str = "".join(shaped)
+    # Visual RTL reordering preserving LTR digit/Latin runs and mirrored brackets
+    mirror = {"(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{"}
+    tokens = re.findall(r"[A-Za-z0-9]+(?:[/:\-.][A-Za-z0-9]+)*|.", s_str)
+    out_vis = []
+    for tok in reversed(tokens):
+        out_vis.append(mirror.get(tok, tok))
+    return "".join(out_vis)
+
+
 def _fix_isolated_presentation_forms(shaped: str) -> str:
     out = []
     for ch in shaped:
@@ -255,45 +457,44 @@ def _fix_isolated_presentation_forms(shaped: str) -> str:
     return "".join(out)
 
 
+def _shape_for_non_raqm(text: str) -> str:
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+
+        reshaped_raw = arabic_reshaper.reshape(text)
+        reshaped_clean = _fix_isolated_presentation_forms(reshaped_raw)
+        return get_display(reshaped_clean)
+    except Exception:
+        return _builtin_shape_and_bidi_arabic(text)
+
+
 def prepare_text_and_font(
     text: str, font: ImageFont.FreeTypeFont
 ) -> Tuple[str, ImageFont.FreeTypeFont]:
     if not text:
         return "", font
 
-    if HAS_RAQM:
-        rendered = text
-    else:
-        try:
-            import arabic_reshaper
-            from bidi.algorithm import get_display
-
-            reshaped_raw = arabic_reshaper.reshape(text)
-            reshaped_clean = _fix_isolated_presentation_forms(reshaped_raw)
-            rendered = get_display(reshaped_clean)
-        except Exception:
-            rendered = text
+    rendered = text if HAS_RAQM else _shape_for_non_raqm(text)
 
     try:
         notdef = bytes(font.getmask("\uffff"))
-        if any((not c.isspace()) and bytes(font.getmask(c)) == notdef for c in rendered):
-            repaired_chars = []
-            for c in rendered:
-                if (not c.isspace()) and bytes(font.getmask(c)) == notdef:
-                    repaired_chars.append(unicodedata.normalize("NFKC", c))
-                else:
-                    repaired_chars.append(c)
+        missing_chars = [c for c in rendered if (not c.isspace()) and bytes(font.getmask(c)) == notdef]
+        if missing_chars:
+            # NEVER normalize connected Arabic presentation forms (0xFE70..0xFEFC) to isolated NFKC!
+            # If the chosen font lacks connected Arabic glyphs on Windows, switch cleanly to Kufi-Royal backup font!
+            if any(0xFE70 <= ord(c) <= 0xFEFC for c in missing_chars):
+                bfont = load_backup_font(getattr(font, "size", 32))
+                return rendered, bfont
+
+            repaired_chars = [
+                unicodedata.normalize("NFKC", c) if (not c.isspace()) and bytes(font.getmask(c)) == notdef else c
+                for c in rendered
+            ]
             repaired = "".join(repaired_chars)
             if any((not c.isspace()) and bytes(font.getmask(c)) == notdef for c in repaired):
                 bfont = load_backup_font(getattr(font, "size", 32))
-                if not HAS_RAQM:
-                    try:
-                        import arabic_reshaper
-                        from bidi.algorithm import get_display
-                        return get_display(arabic_reshaper.reshape(text)), bfont
-                    except Exception:
-                        pass
-                return repaired, bfont
+                return rendered, bfont
             return repaired, font
     except Exception:
         pass
@@ -412,7 +613,8 @@ def build_official_emblem(
     badge = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(badge)
 
-    draw.ellipse((2, 2, size - 3, size - 3), fill=(*acc, 255))
+    edge = max(2, size // 110)
+    draw.ellipse((edge, edge, size - 1 - edge, size - 1 - edge), fill=(*acc, 255))
     pad = max(6, size // 28)
     draw.ellipse((pad, pad, size - 1 - pad, size - 1 - pad), fill=(*bg_dark, 255))
     inner_pad = pad + max(4, size // 40)
@@ -435,7 +637,8 @@ def build_official_emblem(
     if logo_candidate:
         try:
             raw = Image.open(logo_candidate).convert("RGBA")
-            inner_size = size - 2 * (inner_pad + 4)
+            c_pad = max(4, size // 55)
+            inner_size = size - 2 * (inner_pad + c_pad)
             fitted = ImageOps.contain(raw, (inner_size, inner_size), Image.Resampling.LANCZOS)
             mask = Image.new("L", (inner_size, inner_size), 0)
             mdraw = ImageDraw.Draw(mask)
@@ -448,7 +651,7 @@ def build_official_emblem(
 
             clipped = Image.new("RGBA", (inner_size, inner_size), (0, 0, 0, 0))
             clipped.paste(square_canvas, (0, 0), mask)
-            badge.paste(clipped, (inner_pad + 4, inner_pad + 4), clipped)
+            badge.paste(clipped, (inner_pad + c_pad, inner_pad + c_pad), clipped)
             return badge
         except Exception:
             pass
@@ -464,8 +667,18 @@ def build_official_emblem(
     main_lbl = (emblem_main_text or "تغطية").strip()[:10]
     sub_lbl = (emblem_sub_text or "إعلامية").strip()[:14]
 
-    f_main = load_font(max(13, int(size * 0.145)), bold=True)
-    f_sub = load_font(max(10, int(size * 0.092)), bold=True)
+    max_oct_w = int(size * 0.50)
+    main_px = max(9, int(size * 0.145))
+    f_main = load_font(main_px, bold=True)
+    while main_lbl and main_px > 8 and measure_text(draw, main_lbl, f_main)[0] > max_oct_w:
+        main_px -= max(1, size // 90)
+        f_main = load_font(main_px, bold=True)
+
+    sub_px = max(7, int(size * 0.092))
+    f_sub = load_font(sub_px, bold=True)
+    while sub_lbl and sub_px > 6 and measure_text(draw, sub_lbl, f_sub)[0] > max_oct_w:
+        sub_px -= max(1, size // 100)
+        f_sub = load_font(sub_px, bold=True)
     if sub_lbl:
         draw_ar_text(draw, (cx, cy - int(size * 0.06)), main_lbl, f_main, (255, 255, 255, 255))
         draw_ar_text(draw, (cx, cy + int(size * 0.12)), sub_lbl, f_sub, (*pal["accent_light"], 255))
@@ -474,10 +687,17 @@ def build_official_emblem(
     return badge
 
 
-def _draw_luxury_corner_ornaments(draw: ImageDraw.ImageDraw, width: int, height: int, margin: int, color: Tuple[int, ...]) -> None:
-    """Draw royal geometric double corner brackets & diamond accents on Intro/Outro cards."""
+def _draw_luxury_corner_ornaments(
+    draw: ImageDraw.ImageDraw, width: int, height: int, margin: int, color: Tuple[int, ...], u: float = 1.0
+) -> None:
+    """Draw royal geometric double corner brackets & diamond accents scaled cleanly from 540p to 8K."""
+    def px(v: float) -> int:
+        return max(1, int(round(v * u)))
+
     arm = int(min(width, height) * 0.065)
-    off = margin + 22
+    off = margin + px(22)
+    line_w = px(5)
+    r = px(7)
     corners = [
         (off, off, 1, 1),
         (width - off, off, -1, 1),
@@ -485,10 +705,8 @@ def _draw_luxury_corner_ornaments(draw: ImageDraw.ImageDraw, width: int, height:
         (width - off, height - off, -1, -1),
     ]
     for cx, cy, dx, dy in corners:
-        draw.line([(cx, cy), (cx + dx * arm, cy)], fill=color, width=5)
-        draw.line([(cx, cy), (cx, cy + dy * arm)], fill=color, width=5)
-        # Small luxury diamond stud at corner vertex
-        r = 7
+        draw.line([(cx, cy), (cx + dx * arm, cy)], fill=color, width=line_w)
+        draw.line([(cx, cy), (cx, cy + dy * arm)], fill=color, width=line_w)
         draw.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], fill=color)
 
 
@@ -515,69 +733,79 @@ def render_intro_or_outro_card(
     is_outro: bool = False,
     font_scale: float = 1.25,
 ) -> None:
-    """Create Luxury Royal Broadcast Full-HD Intro or Outro card with Golden Spotlight Halo & Corner Ornaments."""
+    """Create Luxury Royal Broadcast Intro or Outro card (scaled cleanly from 720p up to 8K Ultra HD)."""
     pal = THEME_PALETTES.get(theme_key, THEME_PALETTES["emerald"])
     c_top = pal["bg_top"]
     c_mid = pal["bg_mid"]
     acc = pal["accent"]
     acc_light = pal["accent_light"]
 
-    img = Image.new("RGBA", (width, height), (*c_top, 255))
-    bg_draw = ImageDraw.Draw(img)
+    base_dim = min(width, height)
+    u = max(0.45, base_dim / 1080.0)
 
-    for y in range(height):
-        t = y / max(1, height - 1)
+    def px(v: float) -> int:
+        return max(1, int(round(v * u)))
+
+    # Ultra-fast smooth vertical royal gradient (renders 8K in <0.03s!)
+    grad_h_strip = 256
+    grad_strip = Image.new("RGBA", (1, grad_h_strip))
+    for gy in range(grad_h_strip):
+        t = gy / (grad_h_strip - 1)
         blend = 1.0 - abs(2.0 * t - 1.0)
         r = int(c_top[0] + (c_mid[0] - c_top[0]) * blend)
         g = int(c_top[1] + (c_mid[1] - c_top[1]) * blend)
         b = int(c_top[2] + (c_mid[2] - c_top[2]) * blend)
-        bg_draw.line([(0, y), (width, y)], fill=(r, g, b, 255))
+        grad_strip.putpixel((0, gy), (r, g, b, 255))
+    img = grad_strip.resize((width, height), Image.Resampling.BILINEAR)
 
-    # Subtle geometric background pattern + Soft Royal Golden Spotlight Halo!
+    # Subtle geometric background pattern + Soft Royal Golden Spotlight Halo
     pattern = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     pdraw = ImageDraw.Draw(pattern)
     if layout_style == "sports_broadcast":
-        for offset in range(-height, width + height, 75):
-            pdraw.line([(offset, height), (offset + height // 2, 0)], fill=(*acc_light, 18), width=3)
+        step_p = px(75)
+        for offset in range(-height, width + height, step_p):
+            pdraw.line([(offset, height), (offset + height // 2, 0)], fill=(*acc_light, 18), width=px(3))
     elif layout_style != "cinematic_minimal":
-        for offset in range(-height, width + height, 110):
-            pdraw.line([(offset, 0), (offset + height, height)], fill=(*acc_light, 12), width=2)
+        step_p = px(110)
+        for offset in range(-height, width + height, step_p):
+            pdraw.line([(offset, 0), (offset + height, height)], fill=(*acc_light, 12), width=px(2))
 
-    # Radial spotlight glow behind center logo/title
-    glow = Image.new("RGBA", (width // 4, height // 4), (0, 0, 0, 0))
+    # Fast resolution-independent radial spotlight glow
+    gw, gh = (180, 320) if height > width else (320, 180)
+    glow = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
     gdraw = ImageDraw.Draw(glow)
-    gw, gh = glow.size
     g_rad = int(min(gw, gh) * 0.42)
     gdraw.ellipse((gw // 2 - g_rad, int(gh * 0.36) - g_rad, gw // 2 + g_rad, int(gh * 0.36) + g_rad), fill=(*acc, 52))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=32)).resize((width, height), Image.Resampling.BILINEAR)
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=22)).resize((width, height), Image.Resampling.BILINEAR)
     img = Image.alpha_composite(img, pattern)
     img = Image.alpha_composite(img, glow)
 
     draw = ImageDraw.Draw(img)
-    margin = int(min(width, height) * 0.042)
+    margin = int(base_dim * 0.042)
 
     if layout_style == "cinematic_minimal":
-        draw.line([(int(width * 0.16), margin + 15), (int(width * 0.84), margin + 15)], fill=(*acc, 195), width=3)
-        draw.line([(int(width * 0.16), height - margin - 15), (int(width * 0.84), height - margin - 15)], fill=(*acc, 195), width=3)
+        draw.line([(int(width * 0.16), margin + px(15)), (int(width * 0.84), margin + px(15))], fill=(*acc, 195), width=px(3))
+        draw.line([(int(width * 0.16), height - margin - px(15)), (int(width * 0.84), height - margin - px(15))], fill=(*acc, 195), width=px(3))
     elif layout_style == "modern_floating":
-        draw.rounded_rectangle((margin, margin, width - margin, height - margin), radius=36, outline=(*acc, 215), width=4)
-        _draw_luxury_corner_ornaments(draw, width, height, margin, (*acc_light, 225))
+        draw.rounded_rectangle((margin, margin, width - margin, height - margin), radius=px(36), outline=(*acc, 215), width=px(4))
+        _draw_luxury_corner_ornaments(draw, width, height, margin, (*acc_light, 225), u=u)
     else:
-        draw.rectangle((margin, margin, width - margin, height - margin), outline=(*acc, 235), width=4)
-        inner_m = margin + 12
-        draw.rectangle((inner_m, inner_m, width - inner_m, height - inner_m), outline=(*acc, 115), width=2)
-        _draw_luxury_corner_ornaments(draw, width, height, margin, (*acc_light, 240))
+        draw.rectangle((margin, margin, width - margin, height - margin), outline=(*acc, 235), width=px(4))
+        inner_m = margin + px(12)
+        draw.rectangle((inner_m, inner_m, width - inner_m, height - inner_m), outline=(*acc, 115), width=px(2))
+        _draw_luxury_corner_ornaments(draw, width, height, margin, (*acc_light, 240), u=u)
 
     is_portrait = height > width
     cx = width // 2
-    base_dim = min(width, height)
 
     s = min(max(font_scale, 0.9), 1.55)
     kicker_px = int(base_dim * 0.028)
+    min_kicker_px = px(18)
+    step_dec = max(2, px(2))
     f_kicker = load_font(kicker_px, bold=True)
     longest_hdr = max([top_header_line1.strip(), top_header_line2.strip()], key=len)
-    while longest_hdr and kicker_px > 18 and measure_text(draw, longest_hdr, f_kicker)[0] > int(width * 0.82):
-        kicker_px -= 2
+    while longest_hdr and kicker_px > min_kicker_px and measure_text(draw, longest_hdr, f_kicker)[0] > int(width * 0.82):
+        kicker_px -= step_dec
         f_kicker = load_font(kicker_px, bold=True)
 
     f_title = load_font(int(base_dim * (0.048 if is_portrait else 0.050) * s), bold=True)
@@ -603,12 +831,11 @@ def render_intro_or_outro_card(
             theme_key=theme_key,
         )
         logo_y = cur_y + int(height * 0.022)
-        # Outer decorative halo ring around emblem
-        ring_pad = 10
+        ring_pad = px(10)
         draw.ellipse(
             (cx - logo_size // 2 - ring_pad, logo_y - ring_pad, cx + logo_size // 2 + ring_pad, logo_y + logo_size + ring_pad),
             outline=(*acc_light, 110),
-            width=2,
+            width=px(2),
         )
         img.paste(emblem, (cx - logo_size // 2, logo_y), emblem)
         cur_y = logo_y + logo_size + int(height * 0.044)
@@ -618,16 +845,17 @@ def render_intro_or_outro_card(
     if department_name.strip():
         dept_clean = department_name.strip()
         dept_px = int(base_dim * 0.040 * min(s, 1.22))
+        min_dept_px = px(22)
         f_dept = load_font(dept_px, bold=True)
-        while dept_px > 22 and measure_text(draw, dept_clean, f_dept)[0] > int(width * 0.76):
-            dept_px -= 2
+        while dept_px > min_dept_px and measure_text(draw, dept_clean, f_dept)[0] > int(width * 0.76):
+            dept_px -= step_dec
             f_dept = load_font(dept_px, bold=True)
         dept_w, dept_h = measure_text(draw, dept_clean, f_dept)
-        pill_w = min(int(width * 0.84), dept_w + 88)
-        pill_h = dept_h + 34
+        pill_w = min(int(width * 0.84), dept_w + px(88))
+        pill_h = dept_h + px(34)
 
         if layout_style == "sports_broadcast":
-            slant = 22
+            slant = px(22)
             pts_pill = [
                 (cx - pill_w // 2 + slant, cur_y - pill_h // 2),
                 (cx + pill_w // 2 + slant, cur_y - pill_h // 2),
@@ -641,7 +869,7 @@ def render_intro_or_outro_card(
                 radius=pill_h // 2,
                 fill=(*acc, 255),
                 outline=(255, 255, 255, 110),
-                width=2,
+                width=px(2),
             )
         draw_ar_text(draw, (cx, cur_y), dept_clean, f_dept, (*pal["pill_text"], 255))
         cur_y += int(height * (0.105 if is_portrait else 0.115))
@@ -656,25 +884,25 @@ def render_intro_or_outro_card(
         lines_out = wrap_arabic_lines(draw, closing_main, f_title, max_width=max_text_w, max_lines=2) if closing_main else []
         gap_out = int(base_dim * 0.072 * s)
         for idx, ln in enumerate(lines_out):
-            draw_ar_text(draw, (cx, cur_y + idx * gap_out), ln, f_title, (255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 180))
+            draw_ar_text(draw, (cx, cur_y + idx * gap_out), ln, f_title, (255, 255, 255, 255), stroke_width=px(2), stroke_fill=(0, 0, 0, 180))
 
-        # Luxury Framed Signature Pill for Producer / Supervisor in Outro!
         if closing_sub:
             sig_y = cur_y + max(1, len(lines_out)) * gap_out + int(height * 0.038)
             sig_px = int(base_dim * 0.033 * min(s, 1.28))
+            min_sig_px = px(20)
             f_sig = load_font(sig_px, bold=True)
-            while sig_px > 20 and measure_text(draw, closing_sub, f_sig)[0] > int(width * 0.74):
-                sig_px -= 2
+            while sig_px > min_sig_px and measure_text(draw, closing_sub, f_sig)[0] > int(width * 0.74):
+                sig_px -= step_dec
                 f_sig = load_font(sig_px, bold=True)
             sw, sh = measure_text(draw, closing_sub, f_sig)
-            box_w = min(int(width * 0.84), sw + 74)
-            box_h = sh + 30
+            box_w = min(int(width * 0.84), sw + px(74))
+            box_h = sh + px(30)
             draw.rounded_rectangle(
                 (cx - box_w // 2, sig_y - box_h // 2, cx + box_w // 2, sig_y + box_h // 2),
-                radius=16,
+                radius=px(16),
                 fill=(0, 0, 0, 95),
                 outline=(*acc, 210),
-                width=2,
+                width=px(2),
             )
             draw_ar_text(draw, (cx, sig_y), closing_sub, f_sig, (*acc_light, 255))
 
@@ -697,7 +925,7 @@ def render_intro_or_outro_card(
                 line,
                 f_title,
                 (255, 255, 255, 255),
-                stroke_width=2,
+                stroke_width=px(2),
                 stroke_fill=(4, 15, 25, 220),
             )
 
@@ -716,13 +944,68 @@ def render_intro_or_outro_card(
         if date_str.strip():
             footer_y = height - margin - int(height * 0.062)
             draw.line(
-                [(cx - int(width * 0.28), footer_y - 36), (cx + int(width * 0.28), footer_y - 36)],
+                [(cx - int(width * 0.28), footer_y - px(36)), (cx + int(width * 0.28), footer_y - px(36))],
                 fill=(*acc, 165),
-                width=2,
+                width=px(2),
             )
             draw_ar_text(draw, (cx, footer_y), f"التاريخ: {date_str.strip()}", f_date, (240, 246, 248, 255))
 
-    img.convert("RGB").save(output_png, format="PNG", optimize=True)
+    rgb_out = img.convert("RGB")
+    if output_png.lower().endswith((".jpg", ".jpeg")):
+        rgb_out.save(output_png, format="JPEG", quality=96, subsampling=0)
+    else:
+        rgb_out.save(output_png, format="PNG", compress_level=1)
+
+
+def _save_overlay_with_crop_cache(overlay: Image.Image, output_png: str) -> None:
+    """Save RGBA overlay and also cache its tight even-aligned non-zero alpha bounding box for blazing 4K/8K compositing."""
+    overlay.save(output_png, format="PNG", compress_level=1)
+    bbox = overlay.getbbox()
+    xy_file = f"{output_png}.xy"
+    crop_file = f"{output_png}.crop.png"
+    if not bbox:
+        Path(xy_file).write_text("empty", encoding="utf-8")
+        return
+    w, h = overlay.size
+    x1 = max(0, (bbox[0] // 2) * 2)
+    y1 = max(0, (bbox[1] // 2) * 2)
+    x2 = min(w, ((bbox[2] + 1) // 2) * 2)
+    y2 = min(h, ((bbox[3] + 1) // 2) * 2)
+    if x2 <= x1 or y2 <= y1:
+        Path(xy_file).write_text("empty", encoding="utf-8")
+        return
+    cropped = overlay.crop((x1, y1, x2, y2))
+    cropped.save(crop_file, format="PNG", compress_level=1)
+    Path(xy_file).write_text(f"{x1},{y1}", encoding="utf-8")
+
+
+def _get_cropped_overlay(png_path: Optional[str]) -> Optional[Tuple[str, int, int]]:
+    if not png_path or not os.path.exists(png_path):
+        return None
+    xy_file = f"{png_path}.xy"
+    crop_file = f"{png_path}.crop.png"
+    if not os.path.exists(xy_file):
+        ov = Image.open(png_path).convert("RGBA")
+        _save_overlay_with_crop_cache(ov, png_path)
+    meta = Path(xy_file).read_text(encoding="utf-8").strip()
+    if meta == "empty" or not os.path.exists(crop_file):
+        return None
+    x_s, y_s = meta.split(",")
+    return crop_file, int(x_s), int(y_s)
+
+
+def _paste_cropped_overlay_on_rgb(base_rgb: Image.Image, png_path: Optional[str]) -> Image.Image:
+    spec = _get_cropped_overlay(png_path)
+    if not spec:
+        return base_rgb
+    crop_file, x1, y1 = spec
+    ov_crop = Image.open(crop_file).convert("RGBA")
+    cw, ch = ov_crop.size
+    region = base_rgb.crop((x1, y1, x1 + cw, y1 + ch)).convert("RGBA")
+    blended = Image.alpha_composite(region, ov_crop).convert("RGB")
+    out = base_rgb.copy()
+    out.paste(blended, (x1, y1))
+    return out
 
 
 def render_transparent_overlay(
@@ -752,6 +1035,10 @@ def render_transparent_overlay(
     draw = ImageDraw.Draw(overlay)
     is_portrait = height > width
     base_dim = min(width, height)
+    u = max(0.45, base_dim / 1080.0)
+
+    def px(v: float) -> int:
+        return max(1, int(round(v * u)))
 
     pad_x = int(width * 0.035)
     pad_y = int(height * 0.032)
@@ -759,10 +1046,14 @@ def render_transparent_overlay(
     if show_lower_third and layout_style == "cinematic_minimal" and (banner_title.strip() or banner_subtitle.strip()):
         grad_h = int(height * (0.28 if is_portrait else 0.34))
         grad_top = height - grad_h
-        for gy in range(grad_top, height):
-            prog = (gy - grad_top) / max(1, grad_h - 1)
+        g_steps = 128
+        g_strip = Image.new("RGBA", (1, g_steps))
+        for gi in range(g_steps):
+            prog = gi / (g_steps - 1)
             alpha = int(215 * (prog ** 1.6))
-            draw.line([(0, gy), (width, gy)], fill=(6, 12, 18, alpha))
+            g_strip.putpixel((0, gi), (6, 12, 18, alpha))
+        overlay.paste(g_strip.resize((width, grad_h), Image.Resampling.BILINEAR), (0, grad_top))
+        draw = ImageDraw.Draw(overlay)
 
     if show_logo:
         logo_sz = int(base_dim * (0.12 if is_portrait else 0.125))
@@ -781,12 +1072,12 @@ def render_transparent_overlay(
         if clean_corner:
             f_corner = load_font(int(base_dim * 0.029 * min(font_scale, 1.28)), bold=True)
             cw, ch = measure_text(draw, clean_corner, f_corner)
-            tag_h = max(ch + 24, int(logo_sz * 0.56))
-            tag_x1 = max(pad_x, lx - cw - 40)
+            tag_h = max(ch + px(24), int(logo_sz * 0.56))
+            tag_x1 = max(pad_x, lx - cw - px(40))
             tag_y1 = ly + (logo_sz - tag_h) // 2
 
             if layout_style == "sports_broadcast":
-                sl = 14
+                sl = px(14)
                 draw.polygon(
                     [
                         (tag_x1 + sl, tag_y1),
@@ -796,6 +1087,7 @@ def render_transparent_overlay(
                     ],
                     fill=pal["tag_fill"],
                     outline=(*acc, 235),
+                    width=px(2),
                 )
             elif layout_style == "cinematic_minimal":
                 draw.rounded_rectangle(
@@ -809,7 +1101,7 @@ def render_transparent_overlay(
                     radius=tag_h // 2,
                     fill=pal["tag_fill"],
                     outline=(*acc, 230),
-                    width=3,
+                    width=px(3),
                 )
             draw_ar_text(
                 draw,
@@ -823,14 +1115,14 @@ def render_transparent_overlay(
     if scene_label:
         f_scene = load_font(int(base_dim * 0.028 * min(font_scale, 1.28)), bold=True)
         sw, sh = measure_text(draw, scene_label, f_scene)
-        bx1, by1 = pad_x, pad_y + 10
-        bx2, by2 = bx1 + sw + 40, by1 + sh + 22
+        bx1, by1 = pad_x, pad_y + px(10)
+        bx2, by2 = bx1 + sw + px(40), by1 + sh + px(22)
         draw.rounded_rectangle(
             (bx1, by1, bx2, by2),
             radius=(by2 - by1) // 2,
             fill=(10, 16, 24, 175) if layout_style == "cinematic_minimal" else pal["tag_fill"],
             outline=(*acc, 200),
-            width=2,
+            width=px(2),
         )
         draw_ar_text(draw, ((bx1 + bx2) // 2, (by1 + by2) // 2), scene_label, f_scene, (*acc_light, 255))
 
@@ -838,15 +1130,17 @@ def render_transparent_overlay(
         bar_margin_x = int(width * 0.032)
         bar_bottom = height - int(height * (0.046 if is_portrait else 0.052))
         bar_right = width - bar_margin_x
-        full_max_w = (width - 2 * bar_margin_x) - 70
+        full_max_w = (width - 2 * bar_margin_x) - px(70)
 
+        step_dec = max(2, px(2))
         title_px = int(base_dim * 0.038 * font_scale)
+        min_title_px = px(26)
         f_bar_title = load_font(title_px, bold=True)
-        while title_px > 26:
+        while title_px > min_title_px:
             raw_wrapped = wrap_arabic_lines(draw, banner_title, f_bar_title, max_width=full_max_w, max_lines=5)
             if len(raw_wrapped) <= 2 and all(measure_text(draw, ln, f_bar_title)[0] <= full_max_w for ln in raw_wrapped):
                 break
-            title_px -= 2
+            title_px -= step_dec
             f_bar_title = load_font(title_px, bold=True)
         title_lines = wrap_arabic_lines(draw, banner_title, f_bar_title, max_width=full_max_w, max_lines=2) or [banner_title]
 
@@ -854,69 +1148,70 @@ def render_transparent_overlay(
         info_line_test = "  •  ".join(sub_parts)
 
         sub_px = int(base_dim * 0.027 * font_scale)
+        min_sub_px = px(20)
         f_bar_sub = load_font(sub_px, bold=True)
-        while info_line_test and sub_px > 20 and measure_text(draw, info_line_test, f_bar_sub)[0] > full_max_w:
-            sub_px -= 2
+        while info_line_test and sub_px > min_sub_px and measure_text(draw, info_line_test, f_bar_sub)[0] > full_max_w:
+            sub_px -= step_dec
             f_bar_sub = load_font(sub_px, bold=True)
 
         _, th = measure_text(draw, title_lines[0], f_bar_title)
         _, sh = measure_text(draw, "نص", f_bar_sub) if info_line_test else (0, 0)
         line_spacing = int(th * 1.32)
-        bar_h = int(len(title_lines) * line_spacing + (sh + 22 if info_line_test else 0) + 38)
+        bar_h = int(len(title_lines) * line_spacing + (sh + px(22) if info_line_test else 0) + px(38))
         bar_top = bar_bottom - bar_h
 
         if layout_style == "cinematic_minimal":
             cx = width // 2
-            cur_y = bar_top + 16 + th // 2
+            cur_y = bar_top + px(16) + th // 2
             for tline in title_lines:
                 draw_ar_text(
                     draw, (cx, cur_y), tline, f_bar_title, (255, 255, 255, 255),
-                    anchor="mm", stroke_width=3, stroke_fill=(0, 0, 0, 210),
+                    anchor="mm", stroke_width=px(3), stroke_fill=(0, 0, 0, 210),
                 )
                 cur_y += line_spacing
             if info_line_test:
-                line_y = bar_bottom - sh - 24
-                draw.line([(cx - int(width * 0.18), line_y), (cx + int(width * 0.18), line_y)], fill=(*acc, 220), width=3)
+                line_y = bar_bottom - sh - px(24)
+                draw.line([(cx - int(width * 0.18), line_y), (cx + int(width * 0.18), line_y)], fill=(*acc, 220), width=px(3))
                 draw_ar_text(
-                    draw, (cx, bar_bottom - 10 - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255),
-                    anchor="mm", stroke_width=2, stroke_fill=(0, 0, 0, 200),
+                    draw, (cx, bar_bottom - px(10) - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255),
+                    anchor="mm", stroke_width=px(2), stroke_fill=(0, 0, 0, 200),
                 )
 
         elif layout_style == "modern_floating":
             max_used_w = max(
                 [measure_text(draw, ln, f_bar_title)[0] for ln in title_lines]
-                + ([measure_text(draw, info_line_test, f_bar_sub)[0]] if info_line_test else [200])
+                + ([measure_text(draw, info_line_test, f_bar_sub)[0]] if info_line_test else [px(200)])
             )
-            capsule_w = min(width - 2 * bar_margin_x, max_used_w + 82)
+            capsule_w = min(width - 2 * bar_margin_x, max_used_w + px(82))
             cap_left = bar_right - capsule_w
 
             draw.rounded_rectangle(
                 (cap_left, bar_top, bar_right, bar_bottom),
-                radius=28,
+                radius=px(28),
                 fill=(pal["bar_fill"][0], pal["bar_fill"][1], pal["bar_fill"][2], 220),
                 outline=(255, 255, 255, 65),
-                width=2,
+                width=px(2),
             )
-            pill_m = 14
+            pill_m = px(14)
             draw.rounded_rectangle(
-                (bar_right - 22, bar_top + pill_m, bar_right - 10, bar_bottom - pill_m),
-                radius=6,
+                (bar_right - px(22), bar_top + pill_m, bar_right - px(10), bar_bottom - pill_m),
+                radius=px(6),
                 fill=(*acc, 255),
             )
-            text_right_x = bar_right - 36
-            cur_y = bar_top + 20 + th // 2
+            text_right_x = bar_right - px(36)
+            cur_y = bar_top + px(20) + th // 2
             for tline in title_lines:
                 draw_ar_text(
                     draw, (text_right_x, cur_y), tline, f_bar_title, (255, 255, 255, 255),
-                    anchor="rm", stroke_width=2, stroke_fill=(0, 0, 0, 180),
+                    anchor="rm", stroke_width=px(2), stroke_fill=(0, 0, 0, 180),
                 )
                 cur_y += line_spacing
             if info_line_test:
-                draw_ar_text(draw, (text_right_x, bar_bottom - 20 - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255), anchor="rm")
+                draw_ar_text(draw, (text_right_x, bar_bottom - px(20) - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255), anchor="rm")
 
         elif layout_style == "sports_broadcast":
-            bar_left = bar_margin_x + 24
-            slant = 28
+            bar_left = bar_margin_x + px(24)
+            slant = px(28)
             poly_main = [
                 (bar_left + slant, bar_top),
                 (bar_right, bar_top),
@@ -924,7 +1219,7 @@ def render_transparent_overlay(
                 (bar_left, bar_bottom),
             ]
             draw.polygon(poly_main, fill=pal["bar_fill"], outline=(*acc, 245))
-            stripe_w = 22
+            stripe_w = px(22)
             poly_stripe = [
                 (bar_right - stripe_w, bar_top),
                 (bar_right, bar_top),
@@ -932,46 +1227,46 @@ def render_transparent_overlay(
                 (bar_right - slant - stripe_w, bar_bottom),
             ]
             draw.polygon(poly_stripe, fill=(*acc, 255))
-            draw.line([(bar_left + slant, bar_top), (bar_right, bar_top)], fill=(*acc_light, 255), width=4)
+            draw.line([(bar_left + slant, bar_top), (bar_right, bar_top)], fill=(*acc_light, 255), width=px(4))
 
-            text_right_x = bar_right - slant - stripe_w - 18
-            cur_y = bar_top + 20 + th // 2
+            text_right_x = bar_right - slant - stripe_w - px(18)
+            cur_y = bar_top + px(20) + th // 2
             for tline in title_lines:
                 draw_ar_text(
                     draw, (text_right_x, cur_y), tline, f_bar_title, (255, 255, 255, 255),
-                    anchor="rm", stroke_width=2, stroke_fill=(4, 12, 24, 230),
+                    anchor="rm", stroke_width=px(2), stroke_fill=(4, 12, 24, 230),
                 )
                 cur_y += line_spacing
             if info_line_test:
-                draw_ar_text(draw, (text_right_x, bar_bottom - 20 - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255), anchor="rm")
+                draw_ar_text(draw, (text_right_x, bar_bottom - px(20) - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255), anchor="rm")
 
         else:
             bar_left = bar_margin_x
-            accent_w = 18
+            accent_w = px(18)
             draw.rounded_rectangle(
                 (bar_left, bar_top, bar_right, bar_bottom),
-                radius=20,
+                radius=px(20),
                 fill=pal["bar_fill"],
                 outline=(*acc, 240),
-                width=3,
+                width=px(3),
             )
             draw.rounded_rectangle(
                 (bar_right - accent_w, bar_top, bar_right, bar_bottom),
-                radius=10,
+                radius=px(10),
                 fill=(*acc, 255),
             )
-            text_right_x = bar_right - accent_w - 24
-            cur_y = bar_top + 20 + th // 2
+            text_right_x = bar_right - accent_w - px(24)
+            cur_y = bar_top + px(20) + th // 2
             for tline in title_lines:
                 draw_ar_text(
                     draw, (text_right_x, cur_y), tline, f_bar_title, (255, 255, 255, 255),
-                    anchor="rm", stroke_width=2, stroke_fill=(4, 15, 24, 230),
+                    anchor="rm", stroke_width=px(2), stroke_fill=(4, 15, 24, 230),
                 )
                 cur_y += line_spacing
             if info_line_test:
-                draw_ar_text(draw, (text_right_x, bar_bottom - 20 - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255), anchor="rm")
+                draw_ar_text(draw, (text_right_x, bar_bottom - px(20) - sh // 2), info_line_test, f_bar_sub, (*acc_light, 255), anchor="rm")
 
-    overlay.save(output_png, format="PNG", optimize=True)
+    _save_overlay_with_crop_cache(overlay, output_png)
 
 
 def generate_live_studio_preview(
@@ -997,11 +1292,11 @@ def generate_live_studio_preview(
     custom_font_path: Optional[str] = None,
     sample_image_bytes: Optional[bytes] = None,
 ) -> Tuple[Image.Image, Image.Image]:
+    """Render instant 0.15s live preview of BOTH the Royal Intro Card and Scene Overlay!"""
     set_active_video_font(font_family_key, custom_font_path)
-    """Render instant 0.2s live preview of BOTH the Royal Intro Card and Scene Overlay!"""
     w, h = (540, 960) if orientation == "portrait" else (960, 540)
     with tempfile.TemporaryDirectory(dir=str(WORK_ROOT)) as ptmp:
-        intro_p = os.path.join(ptmp, "prev_intro.png")
+        intro_p = os.path.join(ptmp, "prev_intro.jpg")
         ov_p = os.path.join(ptmp, "prev_ov.png")
 
         render_intro_or_outro_card(
@@ -1026,7 +1321,6 @@ def generate_live_studio_preview(
         )
         intro_img = Image.open(intro_p).convert("RGB")
 
-        # Build sample scene background (from user's uploaded photo if available, else stylized scenery)
         if sample_image_bytes:
             import io
             raw = Image.open(io.BytesIO(sample_image_bytes)).convert("RGB")
@@ -1036,11 +1330,11 @@ def generate_live_studio_preview(
             scene_bg = bg.copy()
             scene_bg.paste(fg, ((w - fg.width) // 2, (h - fg.height) // 2))
         else:
-            scene_bg = Image.new("RGB", (w, h), (34, 76, 68))
-            sd = ImageDraw.Draw(scene_bg)
-            for y in range(h):
-                ratio = y / max(1, h - 1)
-                sd.line([(0, y), (w, y)], fill=(int(28 + 45 * (1 - ratio)), int(68 + 65 * (1 - ratio)), int(88 + 55 * (1 - ratio))))
+            strip = Image.new("RGB", (1, 128))
+            for sy in range(128):
+                ratio = sy / 127.0
+                strip.putpixel((0, sy), (int(28 + 45 * (1 - ratio)), int(68 + 65 * (1 - ratio)), int(88 + 55 * (1 - ratio))))
+            scene_bg = strip.resize((w, h), Image.Resampling.BILINEAR)
 
         c_mult, s_mult, b_mult = COLOR_GRADES.get(color_grade_key, COLOR_GRADES["cinema_hdr"])["pil"]
         if c_mult != 1.0:
@@ -1071,7 +1365,6 @@ def generate_live_studio_preview(
         )
         ov_img = Image.open(ov_p).convert("RGBA")
         comp = Image.alpha_composite(scene_bg.convert("RGBA"), ov_img)
-        # Draw sample gold progress bar at bottom
         cdraw = ImageDraw.Draw(comp)
         acc = THEME_PALETTES.get(theme_key, THEME_PALETTES["emerald"])["accent"]
         cdraw.rectangle((0, h - 5, int(w * 0.62), h), fill=(*acc, 255))
@@ -1095,22 +1388,23 @@ def probe_media_with_ffmpeg(ffmpeg_exe: str, media_path: str) -> Dict[str, objec
         duration = hh * 3600 + mm * 60 + ss
 
     has_audio = bool(re.search(r"Stream\s+#\d+:\d+.*Audio:", info_text))
-    return {"duration": duration, "has_audio": has_audio}
+
+    vw, vh = 0, 0
+    m_dim = re.search(r"Stream\s+#\d+:\d+.*Video:.*?\s(\d{2,5})x(\d{2,5})\b", info_text)
+    if m_dim:
+        vw, vh = int(m_dim.group(1)), int(m_dim.group(2))
+        if re.search(r"rotation of -?(?:90|270)", info_text, re.IGNORECASE):
+            vw, vh = vh, vw
+
+    return {"duration": duration, "has_audio": has_audio, "width": vw, "height": vh}
 
 
-def _video_encoding_flags(whatsapp_optimized: bool = True) -> List[str]:
-    if whatsapp_optimized:
-        return [
-            "-c:v", "libx264", "-preset", "superfast",
-            "-profile:v", "main", "-level", "4.0",
-            "-crf", "21", "-maxrate", "3800k", "-bufsize", "7600k",
-            "-pix_fmt", "yuv420p", "-r", "30",
-        ]
-    return [
-        "-c:v", "libx264", "-preset", "superfast",
-        "-profile:v", "high", "-level", "4.1",
-        "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30",
-    ]
+def _video_encoding_flags(resolution_key: str = "fhd_whatsapp", still_tune: bool = False) -> List[str]:
+    prof = RESOLUTION_PROFILES.get(resolution_key, RESOLUTION_PROFILES["fhd_whatsapp"])
+    flags = list(prof["flags"])
+    if still_tune:
+        flags += ["-tune", "stillimage"]
+    return flags
 
 
 def _camera_zoompan_expr(motion_idx: int, total_frames: int, width: int, height: int) -> str:
@@ -1118,16 +1412,12 @@ def _camera_zoompan_expr(motion_idx: int, total_frames: int, width: int, height:
     mode = motion_idx % 4
     n = max(1, total_frames)
     if mode == 0:
-        # 1. Smooth Center Zoom-In
         return f"zoompan=z='min(1.0+0.055*on/{n},1.055)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={width}x{height}:fps=30"
     elif mode == 1:
-        # 2. Smooth Reveal Zoom-Out
         return f"zoompan=z='max(1.055-0.055*on/{n},1.0)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={width}x{height}:fps=30"
     elif mode == 2:
-        # 3. Gentle Documentary Pan Right-to-Left
         return f"zoompan=z='1.05':x='(iw-iw/zoom)*(1-on/{n})':y='ih/2-(ih/zoom/2)':d={n}:s={width}x{height}:fps=30"
     else:
-        # 4. Gentle Documentary Pan Left-to-Right
         return f"zoompan=z='1.05':x='(iw-iw/zoom)*(on/{n})':y='ih/2-(ih/zoom/2)':d={n}:s={width}x{height}:fps=30"
 
 
@@ -1149,76 +1439,112 @@ def encode_still_segment(
     seg_start_sec: float = 0.0,
     est_total_sec: float = 10.0,
     progress_hex: str = "0xCDA85C",
-    whatsapp_optimized: bool = True,
+    resolution_key: str = "fhd_whatsapp",
 ) -> None:
     raw = Image.open(image_path).convert("RGB")
     is_card = (corner_png is None and lower_third_png is None)
     if raw.size == (width, height) and is_card:
         base_rgb = raw
     else:
-        small_w, small_h = max(32, width // 12), max(32, height // 12)
+        small_w, small_h = max(32, min(240, width // 12)), max(32, min(240, height // 12))
         bg = ImageOps.fit(raw, (small_w, small_h), Image.Resampling.BILINEAR)
         bg = bg.filter(ImageFilter.GaussianBlur(radius=3)).resize((width, height), Image.Resampling.BILINEAR)
         dark = Image.new("RGB", (width, height), (8, 16, 24))
         bg = Image.blend(bg, dark, alpha=0.45)
 
         fg = ImageOps.contain(raw, (width, height), Image.Resampling.LANCZOS)
-        canvas = bg.convert("RGBA")
+        canvas = bg.copy()
         ox = (width - fg.width) // 2
         oy = (height - fg.height) // 2
-        canvas.paste(fg.convert("RGBA"), (ox, oy))
-        base_rgb = canvas.convert("RGB")
+        canvas.paste(fg, (ox, oy))
+        base_rgb = canvas
 
-    base_png = f"{output_mp4}.base.png"
-    base_rgb.save(base_png, format="PNG")
+    is_ultra_res = min(width, height) >= 2160
+    total_frames = max(1, int(round(duration_sec * 30)))
+
+    # At 4K/8K on still scenes, pre-apply color grade and static overlays in Pillow once (30x faster!)
+    need_dynamic_lt = bool(lower_third_png and auto_hide_lower_third and duration_sec > 2.2)
+    if (not is_card) and is_ultra_res:
+        c_mult, s_mult, b_mult = COLOR_GRADES.get(color_grade_key, COLOR_GRADES["natural"])["pil"]
+        if c_mult != 1.0:
+            base_rgb = ImageEnhance.Contrast(base_rgb).enhance(c_mult)
+        if s_mult != 1.0:
+            base_rgb = ImageEnhance.Color(base_rgb).enhance(s_mult)
+        if b_mult != 1.0:
+            base_rgb = ImageEnhance.Brightness(base_rgb).enhance(b_mult)
+        if corner_png:
+            base_rgb = _paste_cropped_overlay_on_rgb(base_rgb, corner_png)
+        if lower_third_png and not need_dynamic_lt:
+            base_rgb = _paste_cropped_overlay_on_rgb(base_rgb, lower_third_png)
+
+    base_jpg = f"{output_mp4}.base.jpg"
+    base_rgb.save(base_jpg, format="JPEG", quality=96, subsampling=0)
 
     fade_d = min(0.42, duration_sec * 0.2)
     fade_out_st = max(0.0, duration_sec - fade_d)
     use_sfx = with_sfx and enable_transitions and DEFAULT_SFX_PATH.exists()
 
-    grade_flt = COLOR_GRADES.get(color_grade_key, COLOR_GRADES["natural"])["ffmpeg"] if not is_card else ""
+    grade_flt = COLOR_GRADES.get(color_grade_key, COLOR_GRADES["natural"])["ffmpeg"] if (not is_card and not is_ultra_res) else ""
     grade_prefix = f"{grade_flt}," if grade_flt else ""
 
     try:
         if not is_card:
-            total_frames = max(1, int(round(duration_sec * 30)))
-            zp = _camera_zoompan_expr(motion_idx, total_frames, width, height)
-            f_parts = [f"[0:v]{grade_prefix}scale={int(width*1.07)}:{int(height*1.07)},{zp}[v0]"]
+            cmd = [ffmpeg_exe, "-y", "-i", base_jpg]
+            if is_ultra_res:
+                f_parts = [
+                    f"[0:v]format=yuv420p,setsar=1,loop=loop={total_frames}:size=1:start=0,"
+                    f"setpts=N/(30*TB),trim=duration={duration_sec:.2f}[v0]"
+                ]
+            else:
+                zp = _camera_zoompan_expr(motion_idx, total_frames, width, height)
+                f_parts = [f"[0:v]{grade_prefix}scale={int(width*1.07)}:{int(height*1.07)},{zp},setsar=1[v0]"]
             cur_v = "[v0]"
-            cmd = [ffmpeg_exe, "-y", "-i", base_png]
             next_in = 1
 
-            if corner_png and os.path.exists(corner_png):
-                cmd += ["-loop", "1", "-t", f"{duration_sec:.2f}", "-i", corner_png]
-                f_parts.append(f"{cur_v}[{next_in}:v]overlay=0:0:format=auto[vc]")
-                cur_v = "[vc]"
-                next_in += 1
-
-            if lower_third_png and os.path.exists(lower_third_png):
-                cmd += ["-loop", "1", "-t", f"{duration_sec:.2f}", "-i", lower_third_png]
-                if auto_hide_lower_third and duration_sec > 2.2:
-                    lt_out = max(1.2, min(duration_sec - 0.6, 5.2))
+            if (not is_ultra_res) and corner_png:
+                c_spec = _get_cropped_overlay(corner_png)
+                if c_spec:
+                    c_file, cx_pos, cy_pos = c_spec
+                    cmd += ["-i", c_file]
                     f_parts.append(
-                        f"[{next_in}:v]format=rgba,fade=t=in:st=0.25:d=0.45:alpha=1,fade=t=out:st={lt_out:.2f}:d=0.55:alpha=1[ltf];"
-                        f"{cur_v}[ltf]overlay=0:0:format=auto[vlt]"
+                        f"[{next_in}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)[vc_in];"
+                        f"{cur_v}[vc_in]overlay=x={cx_pos}:y={cy_pos}:format=auto:shortest=1[vc]"
                     )
-                else:
-                    f_parts.append(f"{cur_v}[{next_in}:v]overlay=0:0:format=auto[vlt]")
-                cur_v = "[vlt]"
-                next_in += 1
+                    cur_v = "[vc]"
+                    next_in += 1
+
+            if lower_third_png and ((not is_ultra_res) or need_dynamic_lt):
+                lt_spec = _get_cropped_overlay(lower_third_png)
+                if lt_spec:
+                    lt_file, ltx, lty = lt_spec
+                    cmd += ["-i", lt_file]
+                    if need_dynamic_lt:
+                        lt_out = max(1.2, min(duration_sec - 0.6, 5.2))
+                        f_parts.append(
+                            f"[{next_in}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/(30*TB),"
+                            f"fade=t=in:st=0.25:d=0.45:alpha=1,fade=t=out:st={lt_out:.2f}:d=0.55:alpha=1[ltf];"
+                            f"{cur_v}[ltf]overlay=x={ltx}:y={lty}:format=auto:shortest=1[vlt]"
+                        )
+                    else:
+                        f_parts.append(
+                            f"[{next_in}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)[lt_in];"
+                            f"{cur_v}[lt_in]overlay=x={ltx}:y={lty}:format=auto:shortest=1[vlt]"
+                        )
+                    cur_v = "[vlt]"
+                    next_in += 1
 
             if show_progress_bar and est_total_sec > 0.5:
-                bar_h = 7
+                bar_h = max(6, (int(7 * min(width, height) / 1080) // 2) * 2)
                 f_parts.append(
-                    f"color=c={progress_hex}:s={width}x{bar_h}:d={duration_sec:.2f}[pbar];"
+                    f"color=c={progress_hex}:s={width}x{bar_h}:r=30:d={duration_sec + 0.2:.2f}[pbar];"
                     f"{cur_v}[pbar]overlay=x='-W+W*min(1,({seg_start_sec:.2f}+t)/{est_total_sec:.2f})':y=H-{bar_h}:shortest=1[vp]"
                 )
                 cur_v = "[vp]"
 
             fade_tail = (
-                f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},format=yuv420p"
+                f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},format=yuv420p,setsar=1"
                 if enable_transitions
-                else "format=yuv420p"
+                else "format=yuv420p,setsar=1"
             )
             f_parts.append(f"{cur_v}{fade_tail}[vout]")
 
@@ -1230,27 +1556,39 @@ def encode_still_segment(
                 cmd += ["-i", str(DEFAULT_SFX_PATH)]
                 sfx_idx = next_in
                 f_parts.append(
-                    f"[{sfx_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.30,apad[sfx];"
+                    f"[{sfx_idx}:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.30,apad[sfx];"
                     f"[{null_a_idx}:a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
                 )
                 cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-map", "[aout]"]
             else:
                 cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-map", f"{null_a_idx}:a:0"]
         else:
-            vf_simple = (
-                f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},format=yuv420p"
+            fade_part = (
+                f",fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f}"
                 if enable_transitions
-                else "format=yuv420p"
+                else ""
+            )
+            vf_card = (
+                f"format=yuv420p,setsar=1,loop=loop={total_frames}:size=1:start=0,"
+                f"setpts=N/(30*TB),trim=duration={duration_sec:.2f}{fade_part}"
             )
             cmd = [
                 ffmpeg_exe, "-y",
-                "-loop", "1", "-framerate", "30", "-t", f"{duration_sec:.2f}", "-i", base_png,
+                "-i", base_jpg,
                 "-f", "lavfi", "-t", f"{duration_sec:.2f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
-                "-vf", vf_simple,
-                "-map", "0:v:0", "-map", "1:a:0",
             ]
+            if use_sfx:
+                cmd += ["-i", str(DEFAULT_SFX_PATH)]
+                fc_card = (
+                    f"[0:v]{vf_card}[vout];"
+                    f"[2:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.30,apad[sfx];"
+                    f"[1:a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
+                )
+                cmd += ["-filter_complex", fc_card, "-map", "[vout]", "-map", "[aout]"]
+            else:
+                cmd += ["-vf", vf_card, "-map", "0:v:0", "-map", "1:a:0"]
 
-        cmd += _video_encoding_flags(whatsapp_optimized) + [
+        cmd += _video_encoding_flags(resolution_key, still_tune=(is_card or is_ultra_res)) + [
             "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
             "-shortest", output_mp4,
         ]
@@ -1258,8 +1596,8 @@ def encode_still_segment(
         if res.returncode != 0:
             raise RuntimeError(f"FFmpeg still segment error:\n{res.stderr[-800:]}")
     finally:
-        if os.path.exists(base_png):
-            os.remove(base_png)
+        if os.path.exists(base_jpg):
+            os.remove(base_jpg)
 
 
 def encode_video_segment(
@@ -1279,62 +1617,85 @@ def encode_video_segment(
     seg_start_sec: float = 0.0,
     est_total_sec: float = 10.0,
     progress_hex: str = "0xCDA85C",
-    whatsapp_optimized: bool = True,
+    resolution_key: str = "fhd_whatsapp",
 ) -> float:
     meta = probe_media_with_ffmpeg(ffmpeg_exe, video_path)
     dur = float(meta["duration"]) or 4.0
     has_audio = bool(meta["has_audio"]) and keep_original_audio
-
-    small_w = (width // 12) // 2 * 2
-    small_h = (height // 12) // 2 * 2
+    vw, vh = int(meta.get("width", 0)), int(meta.get("height", 0))
 
     grade_flt = COLOR_GRADES.get(color_grade_key, COLOR_GRADES["natural"])["ffmpeg"]
     fg_grade = f",{grade_flt}" if grade_flt else ""
+    scale_flag = "fast_bilinear" if min(width, height) >= 2160 else "bicubic"
 
-    f_parts = [
-        f"[0:v]split=2[vbg][vfg];"
-        f"[vbg]scale={small_w}:{small_h}:force_original_aspect_ratio=increase,"
-        f"crop={small_w}:{small_h},boxblur=3:1,eq=brightness=-0.18,"
-        f"scale={width}:{height}:flags=bilinear[bg];"
-        f"[vfg]scale={width}:{height}:force_original_aspect_ratio=decrease{fg_grade}[fg];"
-        f"[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=30[v0]"
-    ]
+    # Fast path when input video aspect ratio already matches output frame (no sidebars visible anyway, zero cropping!)
+    same_aspect = vw > 0 and vh > 0 and abs((vw / vh) - (width / height)) < 0.025
+    if same_aspect:
+        f_parts = [
+            f"[0:v]fps=30,scale={width}:{height}:force_original_aspect_ratio=decrease:flags={scale_flag},"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black{fg_grade},setsar=1[v0]"
+        ]
+    else:
+        small_w = max(64, min(240, width // 12) // 2 * 2)
+        small_h = max(64, min(240, height // 12) // 2 * 2)
+        f_parts = [
+            f"[0:v]fps=30,split=2[vbg][vfg];"
+            f"[vbg]scale={small_w}:{small_h}:force_original_aspect_ratio=increase,"
+            f"crop={small_w}:{small_h},boxblur=3:1,eq=brightness=-0.18,"
+            f"scale={width}:{height}:flags=fast_bilinear[bg];"
+            f"[vfg]scale={width}:{height}:force_original_aspect_ratio=decrease:flags={scale_flag}{fg_grade}[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v0]"
+        ]
+
     cur_v = "[v0]"
     cmd = [ffmpeg_exe, "-y", "-i", video_path]
     next_in = 1
 
-    if corner_png and os.path.exists(corner_png):
-        cmd += ["-loop", "1", "-t", f"{dur + 0.5:.2f}", "-i", corner_png]
-        f_parts.append(f"{cur_v}[{next_in}:v]overlay=0:0:format=auto:shortest=1[vc]")
-        cur_v = "[vc]"
-        next_in += 1
-
-    if lower_third_png and os.path.exists(lower_third_png):
-        cmd += ["-loop", "1", "-t", f"{dur + 0.5:.2f}", "-i", lower_third_png]
-        if auto_hide_lower_third and dur > 3.0:
-            lt_out = min(5.5, dur - 0.8)
+    if corner_png:
+        c_spec = _get_cropped_overlay(corner_png)
+        if c_spec:
+            c_file, cx_pos, cy_pos = c_spec
+            cmd += ["-i", c_file]
             f_parts.append(
-                f"[{next_in}:v]format=rgba,fade=t=in:st=0.35:d=0.50:alpha=1,fade=t=out:st={lt_out:.2f}:d=0.65:alpha=1[ltf];"
-                f"{cur_v}[ltf]overlay=0:0:format=auto:shortest=1[vlt]"
+                f"[{next_in}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)[vc_in];"
+                f"{cur_v}[vc_in]overlay=x={cx_pos}:y={cy_pos}:format=auto:shortest=1[vc]"
             )
-        else:
-            f_parts.append(f"{cur_v}[{next_in}:v]overlay=0:0:format=auto:shortest=1[vlt]")
-        cur_v = "[vlt]"
-        next_in += 1
+            cur_v = "[vc]"
+            next_in += 1
+
+    if lower_third_png:
+        lt_spec = _get_cropped_overlay(lower_third_png)
+        if lt_spec:
+            lt_file, ltx, lty = lt_spec
+            cmd += ["-i", lt_file]
+            if auto_hide_lower_third and dur > 3.0:
+                lt_out = min(5.5, dur - 0.8)
+                f_parts.append(
+                    f"[{next_in}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/(30*TB),"
+                    f"fade=t=in:st=0.35:d=0.50:alpha=1,fade=t=out:st={lt_out:.2f}:d=0.65:alpha=1[ltf];"
+                    f"{cur_v}[ltf]overlay=x={ltx}:y={lty}:format=auto:shortest=1[vlt]"
+                )
+            else:
+                f_parts.append(
+                    f"[{next_in}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)[lt_in];"
+                    f"{cur_v}[lt_in]overlay=x={ltx}:y={lty}:format=auto:shortest=1[vlt]"
+                )
+            cur_v = "[vlt]"
+            next_in += 1
 
     if show_progress_bar and est_total_sec > 0.5:
-        bar_h = 7
+        bar_h = max(6, (int(7 * min(width, height) / 1080) // 2) * 2)
         f_parts.append(
-            f"color=c={progress_hex}:s={width}x{bar_h}:d={dur + 0.5:.2f}[pbar];"
+            f"color=c={progress_hex}:s={width}x{bar_h}:r=30:d={dur + 0.5:.2f}[pbar];"
             f"{cur_v}[pbar]overlay=x='-W+W*min(1,({seg_start_sec:.2f}+t)/{est_total_sec:.2f})':y=H-{bar_h}:shortest=1[vp]"
         )
         cur_v = "[vp]"
 
-    fade_tail = "format=yuv420p"
+    fade_tail = "format=yuv420p,setsar=1"
     if enable_transitions and dur > 0.8:
         fade_d = min(0.35, dur * 0.15)
         fade_out_st = max(0.0, dur - fade_d)
-        fade_tail = f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},format=yuv420p"
+        fade_tail = f"fade=t=in:st=0:d={fade_d:.2f},fade=t=out:st={fade_out_st:.2f}:d={fade_d:.2f},format=yuv420p,setsar=1"
     f_parts.append(f"{cur_v}{fade_tail}[vout]")
 
     use_sfx = with_sfx and enable_transitions and DEFAULT_SFX_PATH.exists()
@@ -1344,13 +1705,14 @@ def encode_video_segment(
             cmd += ["-i", str(DEFAULT_SFX_PATH)]
             sfx_idx = next_in
             f_parts.append(
-                f"[0:a]aresample=44100,aformat=channel_layouts=stereo[va];"
-                f"[{sfx_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.28,apad[sfx];"
+                f"[0:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[va];"
+                f"[{sfx_idx}:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.28,apad[sfx];"
                 f"[va][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
             )
             cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-map", "[aout]"]
         else:
-            cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-map", "0:a:0"]
+            f_parts.append("[0:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aout]")
+            cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-map", "[aout]"]
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
         null_idx = next_in
@@ -1359,14 +1721,14 @@ def encode_video_segment(
             cmd += ["-i", str(DEFAULT_SFX_PATH)]
             sfx_idx = next_in
             f_parts.append(
-                f"[{sfx_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.32,apad[sfx];"
+                f"[{sfx_idx}:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.32,apad[sfx];"
                 f"[{null_idx}:a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
             )
             cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-map", "[aout]", "-shortest"]
         else:
             cmd += ["-filter_complex", ";".join(f_parts), "-map", "[vout]", "-map", f"{null_idx}:a:0", "-shortest"]
 
-    cmd += _video_encoding_flags(whatsapp_optimized) + [
+    cmd += _video_encoding_flags(resolution_key) + [
         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", output_mp4,
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -1477,7 +1839,6 @@ def finalize_master_audio(
         cmd += ["-stream_loop", "-1", "-i", str(music_path)]
         fade_out_st = max(0.5, total_duration - 2.5)
         if has_vo and vo_dur > 0.5:
-            # Dynamic TV Fader Envelope: Full music -> duck smoothly during [vo_start..vo_end] -> swell back up!
             vo_st = max(0.2, start_delay_ms / 1000.0 - 0.3)
             vo_end = vo_st + vo_dur + 0.6
             ducked_vol = min(music_volume * 0.38, 0.14)
@@ -1579,7 +1940,7 @@ def generate_smart_official_copy(
             ),
         }
 
-    dept = clean_entity or "قسم مرور محافظة العارضة"
+    dept = clean_entity or "قسم مرور محافظة الحُرَّث"
     return {
         "title": f"{mission_type} | {notes}",
         "subtitle": f"مرور منطقة جازان • {dept}",
@@ -1597,7 +1958,7 @@ def build_official_montage(
     title: str,
     subtitle: str,
     date_str: str,
-    department_name: str = "قسم مرور محافظة العارضة",
+    department_name: str = "قسم مرور محافظة الحُرَّث",
     corner_label: Optional[str] = None,
     top_header_line1: str = "",
     top_header_line2: str = "",
@@ -1612,7 +1973,7 @@ def build_official_montage(
     color_grade_key: str = "cinema_hdr",
     auto_hide_lower_third: bool = False,
     show_progress_bar: bool = True,
-    whatsapp_optimized: bool = True,
+    resolution_key: str = "fhd_whatsapp",
     audio_mode: str = "music_only",
     voiceover_text: str = "",
     voice_name: str = "ar-OM-AbdullahNeural",
@@ -1639,7 +2000,12 @@ def build_official_montage(
     set_active_video_font(font_family_key, custom_font_path)
 
     ffmpeg_exe = get_ffmpeg_path()
-    width, height = (1080, 1920) if orientation == "portrait" else (1920, 1080)
+    eff_res_key = resolution_key
+    if os.path.exists("/mount/src") and eff_res_key in ("uhd_4k", "uhd_8k"):
+        eff_res_key = "qhd_2k"
+    res_prof = RESOLUTION_PROFILES.get(eff_res_key, RESOLUTION_PROFILES["fhd_whatsapp"])
+    width, height = res_prof["portrait"] if orientation == "portrait" else res_prof["landscape"]
+    resolution_key = eff_res_key
     eff_corner_label = corner_label if corner_label is not None else department_name
     pal = THEME_PALETTES.get(theme_key, THEME_PALETTES["emerald"])
     progress_hex = pal.get("accent_hex", "0xCDA85C")
@@ -1656,7 +2022,6 @@ def build_official_montage(
         total_steps = total_items + (1 if include_intro else 0) + (1 if include_outro else 0) + 1
         step_idx = 0
 
-        # Estimate scene timeline for smooth golden progress bar
         est_scenes_dur = sum(
             float(it.get("duration", photo_duration)) if str(it["kind"]) == "image" else 8.0
             for it in media_items
@@ -1664,11 +2029,11 @@ def build_official_montage(
         running_t = 0.0
 
         if include_intro:
-            notify(step_idx / total_steps, "جاري تصميم شاشة البداية الملكية الفخمة...")
-            intro_png = tmp / "intro.png"
+            notify(step_idx / total_steps, f"جاري تصميم شاشة البداية الملكية الفخمة ({width}×{height})...")
+            intro_jpg = tmp / "intro.jpg"
             intro_mp4 = tmp / "seg_000_intro.mp4"
             render_intro_or_outro_card(
-                output_png=str(intro_png),
+                output_png=str(intro_jpg),
                 width=width,
                 height=height,
                 title=title,
@@ -1692,23 +2057,22 @@ def build_official_montage(
             )
             encode_still_segment(
                 ffmpeg_exe=ffmpeg_exe,
-                image_path=str(intro_png),
+                image_path=str(intro_jpg),
                 output_mp4=str(intro_mp4),
                 duration_sec=3.5,
                 width=width,
                 height=height,
                 enable_transitions=enable_transitions,
                 with_sfx=False,
-                whatsapp_optimized=whatsapp_optimized,
+                resolution_key=resolution_key,
             )
-            if intro_png.exists():
-                intro_png.unlink()
+            if intro_jpg.exists():
+                intro_jpg.unlink()
             segments.append(intro_mp4)
             step_idx += 1
 
         keep_orig_audio = audio_mode in ("original", "original_with_music")
 
-        # Separate lower-third PNG so it can glide/fade independently while corner emblem stays rock-steady!
         lt_shared_png: Optional[Path] = None
         if show_lower_third and (title.strip() or subtitle.strip()):
             lt_shared_png = tmp / "lower_third_only.png"
@@ -1733,7 +2097,7 @@ def build_official_montage(
             )
 
         corner_shared_png: Optional[Path] = None
-        if (show_logo or False) and not (show_scene_numbers and total_items > 1):
+        if show_logo and not (show_scene_numbers and total_items > 1):
             corner_shared_png = tmp / "corner_shared.png"
             render_transparent_overlay(
                 output_png=str(corner_shared_png),
@@ -1765,10 +2129,9 @@ def build_official_montage(
             orig_name = str(item.get("name", f"item_{idx}"))
             notify(
                 step_idx / total_steps,
-                f"جاري الإخراج السينمائي للمشهد ({idx} من {total_items}): {orig_name}...",
+                f"جاري الإخراج السينمائي للمشهد ({idx} من {total_items}) بدقة {width}×{height}: {orig_name}...",
             )
 
-            # Update est_scenes_dur dynamically as real video durations are discovered
             if kind == "video":
                 v_dur = float(probe_media_with_ffmpeg(ffmpeg_exe, src_path)["duration"]) or 8.0
                 est_scenes_dur = max(running_t + v_dur + (total_items - idx) * 4.0, est_scenes_dur + (v_dur - 8.0))
@@ -1804,7 +2167,6 @@ def build_official_montage(
 
             seg_mp4 = tmp / f"seg_{idx:03d}.mp4"
             play_sfx = enable_transitions and (idx == 1 or total_items <= 25)
-            # In auto_hide mode, show lower-third smoothly on Scene 1 (and briefly every 5th scene in long videos)
             use_lt_this_scene = (
                 str(lt_shared_png)
                 if (lt_shared_png is not None and (not auto_hide_lower_third or idx == 1 or idx % 5 == 0))
@@ -1830,7 +2192,7 @@ def build_official_montage(
                         seg_start_sec=running_t,
                         est_total_sec=max(1.0, est_scenes_dur),
                         progress_hex=progress_hex,
-                        whatsapp_optimized=whatsapp_optimized,
+                        resolution_key=resolution_key,
                     )
                 else:
                     encode_still_segment(
@@ -1851,11 +2213,16 @@ def build_official_montage(
                         seg_start_sec=running_t,
                         est_total_sec=max(1.0, est_scenes_dur),
                         progress_hex=progress_hex,
-                        whatsapp_optimized=whatsapp_optimized,
+                        resolution_key=resolution_key,
                     )
             finally:
-                if temp_c_png is not None and temp_c_png.exists():
-                    temp_c_png.unlink()
+                if temp_c_png is not None:
+                    for p_cleanup in (temp_c_png, Path(f"{temp_c_png}.crop.png"), Path(f"{temp_c_png}.xy")):
+                        if p_cleanup.exists():
+                            try:
+                                p_cleanup.unlink()
+                            except Exception:
+                                pass
                 if delete_inputs_after_encode and os.path.exists(src_path):
                     try:
                         os.remove(src_path)
@@ -1867,11 +2234,11 @@ def build_official_montage(
             step_idx += 1
 
         if include_outro:
-            notify(step_idx / total_steps, "جاري تجهيز شاشة الخاتمة والتوقيع الملكي...")
-            outro_png = tmp / "outro.png"
+            notify(step_idx / total_steps, f"جاري تجهيز شاشة الخاتمة والتوقيع الملكي ({width}×{height})...")
+            outro_jpg = tmp / "outro.jpg"
             outro_mp4 = tmp / "seg_999_outro.mp4"
             render_intro_or_outro_card(
-                output_png=str(outro_png),
+                output_png=str(outro_jpg),
                 width=width,
                 height=height,
                 title=title,
@@ -1895,17 +2262,17 @@ def build_official_montage(
             )
             encode_still_segment(
                 ffmpeg_exe=ffmpeg_exe,
-                image_path=str(outro_png),
+                image_path=str(outro_jpg),
                 output_mp4=str(outro_mp4),
                 duration_sec=3.0,
                 width=width,
                 height=height,
                 enable_transitions=enable_transitions,
                 with_sfx=enable_transitions,
-                whatsapp_optimized=whatsapp_optimized,
+                resolution_key=resolution_key,
             )
-            if outro_png.exists():
-                outro_png.unlink()
+            if outro_jpg.exists():
+                outro_jpg.unlink()
             segments.append(outro_mp4)
             step_idx += 1
 
@@ -1990,4 +2357,5 @@ def build_official_montage(
             "width": width,
             "height": height,
             "scenes_count": total_items,
+            "resolution_key": resolution_key,
         }

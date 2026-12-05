@@ -14,6 +14,7 @@ importlib.reload(_me)
 BASE_DIR = _me.BASE_DIR
 COLOR_GRADES = _me.COLOR_GRADES
 VIDEO_FONTS_CATALOG = _me.VIDEO_FONTS_CATALOG
+RESOLUTION_PROFILES = _me.RESOLUTION_PROFILES
 MUSIC_LIBRARY = _me.MUSIC_LIBRARY
 WORK_ROOT = _me.WORK_ROOT
 build_official_montage = _me.build_official_montage
@@ -23,7 +24,7 @@ generate_smart_official_copy = _me.generate_smart_official_copy
 master_broadcast_voice_audio = _me.master_broadcast_voice_audio
 
 st.set_page_config(
-    page_title="استوديو المونتاج الملكي الفاخر",
+    page_title="استوديو المونتاج الملكي الفاخر (8K)",
     page_icon="👑",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -129,6 +130,13 @@ COLOR_GRADE_LABELS = {v["label"]: k for k, v in COLOR_GRADES.items()}
 REVERSE_GRADE_LABELS = {k: v["label"] for k, v in COLOR_GRADES.items()}
 FONT_FAMILY_LABELS = {v["label"]: k for k, v in VIDEO_FONTS_CATALOG.items()}
 REVERSE_FONT_LABELS = {k: v["label"] for k, v in VIDEO_FONTS_CATALOG.items()}
+RESOLUTION_LABELS = {v["label"]: k for k, v in RESOLUTION_PROFILES.items()}
+RES_LABEL_LIST = list(RESOLUTION_LABELS.keys())
+
+ORIENTATION_OPTIONS = [
+    "طولي للجوال والواتساب والسناب (9:16)",
+    "عرضي للشاشات واليوتيوب والعروض (16:9)",
+]
 
 MUSIC_TRACK_NAMES = list(MUSIC_LIBRARY.keys())
 
@@ -311,6 +319,7 @@ IDENTITY_PRESETS = {
     },
 }
 
+
 def apply_identity_preset() -> None:
     choice = st.session_state["identity_preset_choice"]
     preset = IDENTITY_PRESETS[choice]
@@ -344,6 +353,19 @@ if "identity_preset_choice" not in st.session_state:
 
 if "report_date_val" not in st.session_state:
     st.session_state["report_date_val"] = today_str
+
+if "res_sb_key" not in st.session_state:
+    st.session_state["res_sb_key"] = RES_LABEL_LIST[1]
+if "res_main_key" not in st.session_state:
+    st.session_state["res_main_key"] = RES_LABEL_LIST[1]
+
+
+def _sync_res_from_sb() -> None:
+    st.session_state["res_main_key"] = st.session_state["res_sb_key"]
+
+
+def _sync_res_from_main() -> None:
+    st.session_state["res_sb_key"] = st.session_state["res_main_key"]
 
 
 def handle_generate_copy() -> None:
@@ -406,21 +428,7 @@ with st.sidebar:
     active_preset = IDENTITY_PRESETS[selected_preset_name]
     identity_mode = active_preset["mode"]
 
-    st.markdown("### 👑 2. الإخراج البصري والفلتر السينمائي")
-    chosen_layout_label = st.selectbox(
-        "ستايل الشريط والبطاقة",
-        options=list(LAYOUT_STYLES.keys()),
-        key="layout_label_key",
-    )
-    layout_style = LAYOUT_STYLES[chosen_layout_label]
-
-    chosen_theme_label = st.selectbox(
-        "🎨 ثيم الألوان الملكية",
-        options=list(THEME_LABELS.keys()),
-        key="theme_label_key",
-    )
-    theme_key = THEME_LABELS[chosen_theme_label]
-
+    st.markdown("### 👑 2. الخط العربي وجودة الفيديو (حتى 8K)")
     chosen_font_label = st.selectbox(
         "🖋️ نوع الخط العربي الفاخر على الفيديو",
         options=list(FONT_FAMILY_LABELS.keys()),
@@ -440,6 +448,34 @@ with st.sidebar:
         saved_font.write_bytes(up_font.getbuffer())
         custom_font_file_path = str(saved_font)
         st.success(f"تم تفعيل خطك الخاص: {up_font.name}")
+
+    orientation_label = st.radio(
+        "📐 اتجاه أبعاد الشاشة",
+        options=ORIENTATION_OPTIONS,
+        index=0,
+    )
+    orientation = "portrait" if "طولي" in orientation_label else "landscape"
+
+    st.selectbox(
+        "🎞️ جودة ودقة الفيديو النهائية (من 720p حتى 8K Ultra HD)",
+        options=RES_LABEL_LIST,
+        key="res_sb_key",
+        on_change=_sync_res_from_sb,
+    )
+
+    chosen_layout_label = st.selectbox(
+        "ستايل الشريط والبطاقة",
+        options=list(LAYOUT_STYLES.keys()),
+        key="layout_label_key",
+    )
+    layout_style = LAYOUT_STYLES[chosen_layout_label]
+
+    chosen_theme_label = st.selectbox(
+        "🎨 ثيم الألوان الملكية",
+        options=list(THEME_LABELS.keys()),
+        key="theme_label_key",
+    )
+    theme_key = THEME_LABELS[chosen_theme_label]
 
     chosen_grade_label = st.selectbox(
         "🎬 الفلتر اللوني السينمائي لتحسين تصوير الجوال",
@@ -513,19 +549,8 @@ with st.sidebar:
         with col_em2:
             st.text_input("كلمة الشعار 2", key="emblem_sub")
 
-    st.markdown("#### 📐 المقاس واللمسات الملكية")
-    orientation_label = st.radio(
-        "مقاس الفيديو النهائي",
-        options=[
-            "طولي للجوال والواتساب والسناب (1080×1920 Full HD)",
-            "عرضي للشاشات واليوتيوب (1920×1080 Full HD)",
-        ],
-        index=0,
-    )
-    orientation = "portrait" if "طولي" in orientation_label else "landscape"
-
+    st.markdown("#### ⚙️ إعدادات الحركة والمؤثرات")
     show_progress_bar = st.checkbox("شريط التقدم الذهبي المتحرك أسفل الفيديو", value=True)
-    whatsapp_opt = st.checkbox("توافق مباشر مع الواتساب ومعرض الجوال", value=True)
 
     font_size_choice = st.select_slider(
         "حجم الخط والعناوين على الفيديو",
@@ -747,7 +772,7 @@ elif audio_mode == "custom_vo_with_music":
 # MAIN STEP 3: Upload Videos & Photos + Instant Live Studio Monitor Preview!
 # ==============================================================================
 st.markdown(
-    '<div class="section-card"><b>3️⃣ رفع مقاطع الفيديو والصور + شاشة المعاينة الفورية للقالب والفلتر</b></div>',
+    '<div class="section-card"><b>3️⃣ رفع مقاطع الفيديو والصور + شاشة المعاينة الفورية للقالب والخط والفلتر</b></div>',
     unsafe_allow_html=True,
 )
 
@@ -797,7 +822,7 @@ if uploaded_media:
     )
     ordered_uploads = [labels_map[k] for k in selected_order]
 
-with st.expander("👁️ معاينة حية فورية لشكل شاشة البداية الملكية والقالب والفلتر قبل بدء المونتاج", expanded=True):
+with st.expander("👁️ معاينة حية فورية لشكل شاشة البداية الملكية والخط المتصل والفلتر قبل بدء المونتاج", expanded=True):
     pv_intro, pv_scene = generate_live_studio_preview(
         orientation=orientation,
         title=title_val,
@@ -823,18 +848,35 @@ with st.expander("👁️ معاينة حية فورية لشكل شاشة ال�
     )
     pcol1, pcol2 = st.columns(2)
     with pcol1:
-        st.caption("👑 معاينة شاشة البداية الملكية (زخارف الزوايا وهالة الإضاءة):")
+        st.caption("👑 معاينة شاشة البداية الملكية (زخارف الزوايا وهالة الإضاءة والخط المتصل):")
         st.image(pv_intro, use_container_width=True)
     with pcol2:
         st.caption("🎬 معاينة شكل الشريط والفلتر السينمائي وشريط التقدم الذهبي على المشهد:")
         st.image(pv_scene, use_container_width=True)
 
 # ==============================================================================
-# MAIN STEP 4: Render & Download
+# MAIN STEP 4: Resolution Selection (Up to 8K Ultra HD) & Render / Download
 # ==============================================================================
-st.markdown('<div class="section-card"><b>4️⃣ بدء الإخراج الملكي الفاخر والتحميل المباشر</b></div>', unsafe_allow_html=True)
+st.markdown('<div class="section-card"><b>4️⃣ اختيار جودة ودقة الفيديو (حتى 8K Ultra HD) وبدء الإخراج والتحميل المباشر</b></div>', unsafe_allow_html=True)
 
-if st.button("👑 بدء الإخراج السينمائي الفاخر وإنتاج الفيديو الآن", type="primary", disabled=(len(ordered_uploads) == 0)):
+chosen_res_main = st.selectbox(
+    "🎞️ اختر جودة ودقة الفيديو النهائية قبل الإنتاج (من HD 720p حتى 8K Ultra HD):",
+    options=RES_LABEL_LIST,
+    key="res_main_key",
+    on_change=_sync_res_from_main,
+)
+resolution_key = RESOLUTION_LABELS[chosen_res_main]
+target_w, target_h = RESOLUTION_PROFILES[resolution_key][orientation]
+
+if resolution_key in ("uhd_4k", "uhd_8k"):
+    if os.path.exists("/mount/src"):
+        st.warning("💡 لإنتاج 4K و 8K الفعليين استخدم البرنامج على جهازك الكمبيوتر (localhost:8501)؛ في الرابط السحابي المجاني سيتم التصدير بدقة 2K QHD لحماية ذاكرة السيرفر.")
+    else:
+        st.info(
+            f"👑 وضع الدقة الفائقة مفعّل على جهازك ({target_w}×{target_h} بكسل) — مثالي للشاشات العملاقة والكمبيوتر واليوتيوب والأرشفة (ملاحظة: لإرسال المقطع عبر الواتساب يُنصح باختيار Full HD 1080p)."
+        )
+
+if st.button(f"👑 بدء الإخراج السينمائي الفاخر وإنتاج الفيديو الآن ({target_w}×{target_h})", type="primary", disabled=(len(ordered_uploads) == 0)):
     prog_bar = st.progress(0.0, text="جاري تشغيل الاستوديو الملكي...")
 
     try:
@@ -848,7 +890,8 @@ if st.button("👑 بدء الإخراج السينمائي الفاخر وإن�
 
         safe_date = (report_date or today_str).replace("/", "-").replace("\\", "-").replace(" ", "_")
         ts_suffix = datetime.datetime.now().strftime("%H%M%S")
-        final_filename = f"luxury_montage_{safe_date}_{ts_suffix}.mp4"
+        res_tag = resolution_key.replace("fhd_whatsapp", "1080p").replace("fhd_pro", "1080p_pro").replace("uhd_", "").replace("qhd_", "").replace("hd_", "")
+        final_filename = f"luxury_montage_{res_tag}_{safe_date}_{ts_suffix}.mp4"
         final_output_path = exports_dir / final_filename
 
         media_items = []
@@ -899,7 +942,7 @@ if st.button("👑 بدء الإخراج السينمائي الفاخر وإن�
             color_grade_key=color_grade_key,
             auto_hide_lower_third=auto_hide_lt,
             show_progress_bar=show_progress_bar,
-            whatsapp_optimized=whatsapp_opt,
+            resolution_key=resolution_key,
             audio_mode=audio_mode,
             voiceover_text=st.session_state.get("voiceover_script", ""),
             voice_name=voice_name,
@@ -947,7 +990,7 @@ if "last_rendered_mp4" in st.session_state and os.path.exists(st.session_state["
     file_size_mb = os.path.getsize(mp4_path) / (1024 * 1024)
 
     st.success(
-        f"✅ اكتمل الإخراج السينمائي الفاخر! (المشاهد: {meta.get('scenes_count', '-')} • المدة الكاملة: {meta.get('duration', 0):.1f} ثانية • الحجم: {file_size_mb:.1f} MB)"
+        f"✅ اكتمل الإخراج السينمائي الفاخر بدقة ({meta.get('width', '')}×{meta.get('height', '')})! (المشاهد: {meta.get('scenes_count', '-')} • المدة: {meta.get('duration', 0):.1f} ثانية • الحجم: {file_size_mb:.1f} MB)"
     )
 
     if st.session_state.get("last_desktop_copy"):
@@ -955,7 +998,7 @@ if "last_rendered_mp4" in st.session_state and os.path.exists(st.session_state["
 
     with open(mp4_path, "rb") as f_stream:
         st.download_button(
-            label=f"⬇️ تحميل الفيديو الفاخر الجاهز للمعرض والواتساب ({file_size_mb:.1f} MB)",
+            label=f"⬇️ تحميل الفيديو الفاخر ({meta.get('width', '')}×{meta.get('height', '')} — {file_size_mb:.1f} MB)",
             data=f_stream,
             file_name=dl_name,
             mime="video/mp4",
@@ -963,9 +1006,9 @@ if "last_rendered_mp4" in st.session_state and os.path.exists(st.session_state["
             use_container_width=True,
         )
 
-    if file_size_mb <= 90:
+    if file_size_mb <= 90 and int(meta.get("width", 1080)) <= 2560 and int(meta.get("height", 1920)) <= 2560:
         prev_col1, prev_col2, prev_col3 = st.columns([1, 2, 1])
         with prev_col2:
             st.video(mp4_path)
     else:
-        st.caption("اضغط زر التحميل أعلاه لحفظ الفيديو مباشرة في جهازك أو معرض جوالك.")
+        st.caption("تم إنتاج الفيديو بدقة فائقة — اضغط زر التحميل أعلاه لحفظه مباشرة في جهازك أو مشاهدته بمشغل سطح المكتب.")

@@ -5,3 +5,4 @@ arabic-reshaper>=3.0.0
 python-bidi>=0.4.2
 edge-tts>=6.1.12
 requests>=2.31.0
+fonttools>=4.40.0
