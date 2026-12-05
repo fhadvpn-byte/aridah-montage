@@ -1,13 +1,16 @@
+import base64
 import datetime
 import hashlib
 import os
 import shutil
+import subprocess
 import time
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 import montage_engine as _me
 
@@ -21,8 +24,12 @@ build_official_montage = _me.build_official_montage
 generate_arabic_voiceover = _me.generate_arabic_voiceover
 generate_live_studio_preview = _me.generate_live_studio_preview
 generate_smart_official_copy = _me.generate_smart_official_copy
+get_ffmpeg_path = _me.get_ffmpeg_path
 inspect_mobile_or_pc_media = _me.inspect_mobile_or_pc_media
 master_broadcast_voice_audio = _me.master_broadcast_voice_audio
+
+_MOBILE_UPLOADER_DIR = BASE_DIR / "mobile_uploader"
+_mobile_uploader = components.declare_component("mobile_uploader", path=str(_MOBILE_UPLOADER_DIR))
 
 st.set_page_config(
     page_title="استوديو المونتاج الملكي الفاخر",
@@ -37,7 +44,6 @@ st.markdown(
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&display=swap');
 
-    /* Hide sidebar completely so collapsed RTL sidebar text NEVER leaks onto mobile/foldable screens */
     section[data-testid="stSidebar"],
     div[data-testid="collapsedControl"],
     button[data-testid="stBaseButton-headerNoPadding"] {
@@ -50,7 +56,6 @@ st.markdown(
         background-color: #f4f6f5;
     }
 
-    /* Apply Cairo + Emoji fallback WITHOUT breaking Streamlit Material Icons */
     .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
     .stApp label, .stApp input, .stApp textarea, .stApp button,
     .stMarkdown, div[data-baseweb="select"] {
@@ -59,10 +64,10 @@ st.markdown(
 
     .block-container {
         max-width: 1040px !important;
-        padding-top: 1.1rem !important;
+        padding-top: 1.0rem !important;
         padding-bottom: 3.5rem !important;
-        padding-left: 1.1rem !important;
-        padding-right: 1.1rem !important;
+        padding-left: 1.0rem !important;
+        padding-right: 1.0rem !important;
     }
 
     .studio-header {
@@ -82,7 +87,7 @@ st.markdown(
     }
     .studio-header p {
         color: #f6df9e !important;
-        font-size: 0.96rem !important;
+        font-size: 0.95rem !important;
         margin: 0 0 6px 0 !important;
         font-weight: 700;
     }
@@ -117,18 +122,6 @@ st.markdown(
         font-size: 0.95rem;
         font-weight: 800;
         flex-shrink: 0;
-    }
-
-    .mobile-upload-hint {
-        background: #eef7f2;
-        border: 1px solid #bcd9c8;
-        border-radius: 12px;
-        padding: 10px 14px;
-        margin-bottom: 10px;
-        color: #0f3d26;
-        font-size: 0.95rem;
-        font-weight: 700;
-        line-height: 1.65;
     }
 
     textarea, input[type="text"] {
@@ -166,26 +159,6 @@ st.markdown(
         font-weight: 700 !important;
     }
 
-    div[data-testid="stFileUploader"] {
-        border: 2px dashed #0b4f32;
-        border-radius: 14px;
-        padding: 12px;
-        background: #ffffff;
-    }
-    div[data-testid="stFileUploader"] section {
-        padding: 0.85rem !important;
-    }
-    div[data-testid="stFileUploader"] button {
-        background-color: #0b4f32 !important;
-        color: #ffffff !important;
-        border: 1px solid #d4af37 !important;
-        border-radius: 10px !important;
-        font-weight: 800 !important;
-        min-height: 2.75rem !important;
-        padding: 0.4rem 1.2rem !important;
-    }
-
-    /* Mobile & Foldable Phones (<= 900px): Stack all columns cleanly at 100% width */
     @media (max-width: 900px) {
         .block-container {
             padding-top: 0.65rem !important;
@@ -237,22 +210,152 @@ def _cleanup_old_baskets(max_age_sec: int = 10800) -> None:
                 pass
 
 
-def _fast_upload_fingerprint(uf) -> str:
-    """Compute ultra-fast deduplication digest in <0.5ms without reading 500MB video into RAM twice."""
-    size = int(getattr(uf, "size", 0) or 0)
+def _fast_disk_fingerprint(file_path: Path) -> str:
+    size = file_path.stat().st_size
     h = hashlib.md5()
     h.update(str(size).encode("utf-8"))
-    uf.seek(0)
-    if size <= 196608:
-        h.update(uf.read())
-    else:
-        h.update(uf.read(65536))
-        uf.seek(size // 2)
-        h.update(uf.read(65536))
-        uf.seek(max(0, size - 65536))
-        h.update(uf.read(65536))
-    uf.seek(0)
+    with open(file_path, "rb") as f:
+        if size <= 196608:
+            h.update(f.read())
+        else:
+            h.update(f.read(65536))
+            f.seek(size // 2)
+            h.update(f.read(65536))
+            f.seek(max(0, size - 65536))
+            h.update(f.read(65536))
     return h.hexdigest()
+
+
+def _extract_audio_to_mp3(src_media_path: str, dst_mp3_path: str) -> bool:
+    try:
+        ff = get_ffmpeg_path()
+        res = subprocess.run(
+            [
+                ff, "-y", "-i", src_media_path,
+                "-vn", "-c:a", "libmp3lame", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                dst_mp3_path,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        return res.returncode == 0 and os.path.exists(dst_mp3_path) and os.path.getsize(dst_mp3_path) > 800
+    except Exception:
+        return False
+
+
+def _ingest_chunked_media_payload(payload: object, dedup_enabled: bool = True) -> bool:
+    """Assemble 2MB chunks from mobile_uploader component on disk (immune to mobile gallery WebSocket reconnects)."""
+    if not isinstance(payload, dict) or "upload_id" not in payload or "data_b64" not in payload:
+        return False
+
+    upload_id = str(payload.get("upload_id", ""))
+    chunk_idx = int(payload.get("chunk_index", 0))
+    total_chunks = max(1, int(payload.get("total_chunks", 1)))
+    chunk_key = f"{upload_id}:{chunk_idx}"
+
+    if st.session_state.get("media_ack_token") == chunk_key:
+        return False
+
+    basket_dir = WORK_ROOT / "baskets" / st.session_state["basket_id"]
+    basket_dir.mkdir(parents=True, exist_ok=True)
+    part_file = basket_dir / f"part_{upload_id}.bin"
+
+    if chunk_key not in st.session_state["media_written_chunks"]:
+        raw_bytes = base64.b64decode(payload.get("data_b64", ""))
+        mode = "wb" if chunk_idx == 0 else "ab"
+        with open(part_file, mode) as out_f:
+            out_f.write(raw_bytes)
+        st.session_state["media_written_chunks"].add(chunk_key)
+
+        if chunk_idx >= total_chunks - 1 and part_file.exists():
+            raw_name = str(payload.get("file_name", "") or "mobile_video")
+            mime_str = str(payload.get("mime_type", "") or "")
+            f_size = part_file.stat().st_size
+
+            fp = _fast_disk_fingerprint(part_file)
+            if dedup_enabled and fp in st.session_state["basket_fingerprints"]:
+                part_file.unlink(missing_ok=True)
+                st.session_state["last_upload_notice"] = ("dup", raw_name)
+            else:
+                seq = len(st.session_state["scene_basket"]) + 1
+                orig_ext = Path(raw_name).suffix.lower()
+                staged_raw = basket_dir / f"item_{seq:03d}_{uuid.uuid4().hex[:6]}{orig_ext}"
+                os.replace(part_file, staged_raw)
+
+                kind, final_staged_path = inspect_mobile_or_pc_media(
+                    str(staged_raw), orig_name=raw_name, mime_type=mime_str
+                )
+                if kind is None:
+                    try:
+                        os.remove(final_staged_path)
+                    except Exception:
+                        pass
+                    st.session_state["last_upload_notice"] = ("unsupported", raw_name)
+                else:
+                    st.session_state["basket_fingerprints"].add(fp if dedup_enabled else f"{fp}_{uuid.uuid4().hex[:6]}")
+                    clean_disp_name = raw_name if Path(raw_name).suffix else f"{raw_name}{Path(final_staged_path).suffix}"
+                    st.session_state["scene_basket"].append(
+                        {
+                            "id": uuid.uuid4().hex[:8],
+                            "path": final_staged_path,
+                            "kind": kind,
+                            "name": clean_disp_name,
+                            "size_mb": f_size / (1024 * 1024),
+                        }
+                    )
+                    st.session_state["last_upload_notice"] = ("ok", clean_disp_name)
+
+    st.session_state["media_ack_token"] = chunk_key
+    return True
+
+
+def _ingest_chunked_audio_payload(payload: object, slot: str) -> bool:
+    """Assemble custom music or custom voiceover uploaded via mobile_uploader (even extracts audio from MP4 videos!)."""
+    if not isinstance(payload, dict) or "upload_id" not in payload or "data_b64" not in payload:
+        return False
+
+    upload_id = str(payload.get("upload_id", ""))
+    chunk_idx = int(payload.get("chunk_index", 0))
+    total_chunks = max(1, int(payload.get("total_chunks", 1)))
+    chunk_key = f"{upload_id}:{chunk_idx}"
+    ack_state_key = f"{slot}_ack_token"
+    written_key = f"{slot}_written_chunks"
+
+    if st.session_state.get(ack_state_key) == chunk_key:
+        return False
+
+    basket_dir = WORK_ROOT / "baskets" / st.session_state["basket_id"]
+    basket_dir.mkdir(parents=True, exist_ok=True)
+    part_file = basket_dir / f"audpart_{slot}_{upload_id}.bin"
+
+    if chunk_key not in st.session_state[written_key]:
+        raw_bytes = base64.b64decode(payload.get("data_b64", ""))
+        mode = "wb" if chunk_idx == 0 else "ab"
+        with open(part_file, mode) as out_f:
+            out_f.write(raw_bytes)
+        st.session_state[written_key].add(chunk_key)
+
+        if chunk_idx >= total_chunks - 1 and part_file.exists():
+            raw_name = str(payload.get("file_name", "") or "custom_audio")
+            orig_ext = Path(raw_name).suffix.lower() or ".m4a"
+            raw_saved = basket_dir / f"raw_{slot}{orig_ext}"
+            os.replace(part_file, raw_saved)
+
+            out_mp3 = basket_dir / f"ready_{slot}.mp3"
+            if slot == "vo":
+                ok = master_broadcast_voice_audio(str(raw_saved), str(out_mp3))
+            else:
+                ok = _extract_audio_to_mp3(str(raw_saved), str(out_mp3))
+            raw_saved.unlink(missing_ok=True)
+
+            if ok:
+                st.session_state[f"{slot}_ready_path"] = str(out_mp3)
+                st.session_state[f"{slot}_ready_name"] = raw_name
+
+    st.session_state[ack_state_key] = chunk_key
+    return True
 
 
 @st.cache_data(max_entries=20, show_spinner=False)
@@ -566,7 +669,19 @@ if "scene_basket" not in st.session_state:
 if "basket_fingerprints" not in st.session_state:
     st.session_state["basket_fingerprints"] = set()
 if "uploader_gen" not in st.session_state:
-    st.session_state["uploader_gen"] = 0
+    st.session_state["uploader_gen"] = 1
+if "media_ack_token" not in st.session_state:
+    st.session_state["media_ack_token"] = ""
+if "media_written_chunks" not in st.session_state:
+    st.session_state["media_written_chunks"] = set()
+if "mus_ack_token" not in st.session_state:
+    st.session_state["mus_ack_token"] = ""
+if "mus_written_chunks" not in st.session_state:
+    st.session_state["mus_written_chunks"] = set()
+if "vo_ack_token" not in st.session_state:
+    st.session_state["vo_ack_token"] = ""
+if "vo_written_chunks" not in st.session_state:
+    st.session_state["vo_written_chunks"] = set()
 
 if "identity_preset_choice" not in st.session_state:
     st.session_state["identity_preset_choice"] = "🏞️ طبيعة وأمطار — جبال ومتنزهات الحُرَّث وجازان"
@@ -582,10 +697,12 @@ if "res_main_key" not in st.session_state:
 def handle_clear_basket() -> None:
     b_dir = WORK_ROOT / "baskets" / st.session_state["basket_id"]
     if b_dir.exists():
-        shutil.rmtree(b_dir, ignore_errors=True)
+        for f in b_dir.glob("item_*"):
+            f.unlink(missing_ok=True)
     st.session_state["scene_basket"] = []
     st.session_state["basket_fingerprints"] = set()
     st.session_state["uploader_gen"] += 1
+    st.session_state["last_upload_notice"] = None
 
 
 def handle_generate_copy() -> None:
@@ -827,93 +944,39 @@ with st.expander("🎨 تخصيص الخط العربي الفاخر • الأ�
         st.text_input("عبارة ختامية سفلية (اختياري)", key="outro_motto")
 
 # ==============================================================================
-# STEP 2: Mobile-Proof Video & Photo Uploader + Persistent Scene Basket
+# STEP 2: Reconnect-Proof Mobile Chunked Video & Photo Uploader + Scene Basket
 # ==============================================================================
 st.markdown(
-    '<div class="section-card"><span class="step-badge">2</span><span>رفع مقاطع الفيديو والصور من الجوال أو الكمبيوتر</span></div>',
-    unsafe_allow_html=True,
-)
-
-st.markdown(
-    '<div class="mobile-upload-hint">'
-    '📱 <b>متوافق مع جميع جوالات أندرويد وآيفون:</b> اضغط زر <b>Upload</b> لاختيار الفيديوهات والصور من المعرض أو الملفات '
-    '(يمكنك إضافتها دفعة واحدة أو واحداً تلو الآخر وستُحفظ تلقائياً في قائمة المشاهد أدناه دون فقدان أي مقطع).'
-    '</div>',
+    '<div class="section-card"><span class="step-badge">2</span><span>رفع مقاطع الفيديو والصور للمونتاج (متوافق 100% مع معرض الجوال)</span></div>',
     unsafe_allow_html=True,
 )
 
 dedup_enabled = st.checkbox("استبعاد المقاطع والصور المكررة تلقائياً", value=True)
 
-# type=None prevents mobile Android/iOS browsers & Google Photos picker from silently rejecting videos!
-uploaded_media = st.file_uploader(
-    "اختر مقاطع الفيديو والصور لإضافتها إلى المونتاج",
-    type=None,
-    accept_multiple_files=True,
-    key=f"media_uploader_{st.session_state['uploader_gen']}",
+# Pre-ingest chunk from session_state before rendering component so ack_token returns in a single round-trip!
+_ingest_chunked_media_payload(st.session_state.get("mob_media_uploader_key"), dedup_enabled=dedup_enabled)
+
+mob_media_val = _mobile_uploader(
+    mode="media",
+    title="🎬 إرفاق مقاطع الفيديو والصور للمونتاج",
+    subtitle="يعمل بثبات تام على جوالات هونر وسامسونج وآيفون حتى لو انقطع الاتصال لحظة فتح المعرض",
+    btn_label="📱 اضغط هنا لاختيار الفيديو والصور من استوديو الجوال",
+    ack_token=st.session_state["media_ack_token"],
+    reset_counter=st.session_state["uploader_gen"],
+    key="mob_media_uploader_key",
 )
 
-zero_byte_names: List[str] = []
-unsupported_names: List[str] = []
-skipped_dups_now = 0
+if _ingest_chunked_media_payload(mob_media_val, dedup_enabled=dedup_enabled):
+    st.rerun()
 
-if uploaded_media:
-    basket_dir = WORK_ROOT / "baskets" / st.session_state["basket_id"]
-    basket_dir.mkdir(parents=True, exist_ok=True)
+notice = st.session_state.get("last_upload_notice")
+if notice:
+    n_kind, n_name = notice
+    if n_kind == "dup":
+        st.info(f"ℹ️ تم تجاهل الملف المكرر تلقائياً: {n_name}")
+    elif n_kind == "unsupported":
+        st.warning(f"⚠️ الملف غير مدعوم كمشهد فيديو أو صورة: {n_name}")
 
-    for uf in uploaded_media:
-        f_size = int(getattr(uf, "size", 0) or 0)
-        raw_name = getattr(uf, "name", "") or "mobile_media"
-        if f_size <= 0:
-            zero_byte_names.append(raw_name)
-            continue
-
-        fp = _fast_upload_fingerprint(uf)
-        if fp in st.session_state["basket_fingerprints"]:
-            continue
-
-        # Save immediately to disk so mobile memory stays light and clips persist across gallery visits
-        seq = len(st.session_state["scene_basket"]) + 1
-        orig_ext = Path(raw_name).suffix.lower()
-        staged_raw = basket_dir / f"item_{seq:03d}_{uuid.uuid4().hex[:6]}{orig_ext}"
-        uf.seek(0)
-        with open(staged_raw, "wb") as out_f:
-            shutil.copyfileobj(uf, out_f, length=1024 * 1024)
-
-        mime_str = getattr(uf, "type", "") or ""
-        kind, final_staged_path = inspect_mobile_or_pc_media(str(staged_raw), orig_name=raw_name, mime_type=mime_str)
-        if kind is None:
-            try:
-                os.remove(final_staged_path)
-            except Exception:
-                pass
-            unsupported_names.append(raw_name)
-            continue
-
-        if dedup_enabled:
-            st.session_state["basket_fingerprints"].add(fp)
-        else:
-            st.session_state["basket_fingerprints"].add(f"{fp}_{uuid.uuid4().hex[:6]}")
-
-        clean_disp_name = raw_name if Path(raw_name).suffix else f"{raw_name}{Path(final_staged_path).suffix}"
-        st.session_state["scene_basket"].append(
-            {
-                "id": uuid.uuid4().hex[:8],
-                "path": final_staged_path,
-                "kind": kind,
-                "name": clean_disp_name,
-                "size_mb": f_size / (1024 * 1024),
-            }
-        )
-
-if zero_byte_names:
-    st.warning(
-        "⚠️ تنبيه للجوال: المقطع المختار غير محمّل على ذاكرة الهاتف حالياً (موجود في سحابة صور قوقل فقط). "
-        "افتح المقطع في تطبيق المعرض واضغط (تنزيل / حفظ على الجهاز) أولاً، أو اختر مقاطع الفيديو المخزنة على ذاكرة الجوال."
-    )
-if unsupported_names:
-    st.warning(f"تم تجاهل ملفات غير مرئية (ليست فيديو أو صورة): {', '.join(unsupported_names)}")
-
-# Filter out any missing disk entries cleanly
 st.session_state["scene_basket"] = [
     it for it in st.session_state["scene_basket"] if os.path.exists(str(it["path"]))
 ]
@@ -926,7 +989,7 @@ if basket_items:
     vid_cnt = sum(1 for x in basket_items if x["kind"] == "video")
     img_cnt = sum(1 for x in basket_items if x["kind"] == "image")
     st.success(
-        f"✅ جاهز في سلة المونتاج: **{len(basket_items)}** مشهد ({vid_cnt} فيديو • {img_cnt} صورة) — يمكنك رفع المزيد وستُضاف فوقها تلقائياً!"
+        f"✅ المشاهد الجاهزة الآن في سلة المونتاج: **{len(basket_items)}** مشهد ({vid_cnt} فيديو • {img_cnt} صورة)"
     )
 
     labels_map: Dict[str, Dict[str, object]] = {}
@@ -1038,23 +1101,27 @@ if audio_mode in ("music_only", "vo_with_music", "original_with_music", "custom_
         music_vol_pct = st.slider("مستوى صوت الموسيقى (%)", min_value=8, max_value=85, value=38, step=2)
         music_vol = music_vol_pct / 100.0
 
-    # On-demand audio preview keeps mobile 4G/5G reruns instantaneous!
     if chosen_music_path and st.checkbox("🎧 استماع للموسيقى المختارة قبل الدمج", value=False):
         st.audio(chosen_music_path, format="audio/mp3")
 
-    with st.expander("📂 أو ارفع موسيقى / شيلة خاصة من جوالك أو جهازك (اختياري)", expanded=False):
-        uploaded_music = st.file_uploader(
-            "اختر ملفاً صوتياً من جهازك (MP3 / M4A / WAV / OGG / OPUS)",
-            type=None,
-            key="custom_music_uploader",
+    with st.expander("🎵 اختياري: رفع شيلة أو موسيقى خلفية خاصة من جوالك (بدلاً من المكتبة)", expanded=False):
+        _ingest_chunked_audio_payload(st.session_state.get("mob_custom_mus_key"), slot="mus")
+        mob_mus_val = _mobile_uploader(
+            mode="audio",
+            title="🎵 رفع شيلة أو موسيقى خلفية فقط (لرفع مشاهد الفيديو استخدم الخطوة 2 أعلاه)",
+            subtitle="يقبل ملفات الصوت MP3 / M4A أو يستخرج الصوت تلقائياً من أي مقطع فيديو تختاره",
+            btn_label="🎵 اضغط لاختيار ملف الشيلة أو الموسيقى من جوالك",
+            ack_token=st.session_state["mus_ack_token"],
+            reset_counter=st.session_state["uploader_gen"],
+            key="mob_custom_mus_key",
         )
-        if uploaded_music is not None and getattr(uploaded_music, "size", 0) > 0:
-            ext_m = Path(uploaded_music.name).suffix.lower() or ".mp3"
-            saved_m = WORK_ROOT / f"custom_music{ext_m}"
-            saved_m.parent.mkdir(parents=True, exist_ok=True)
-            saved_m.write_bytes(uploaded_music.getbuffer())
-            chosen_music_path = str(saved_m)
-            st.success(f"تم تفعيل ملفك الصوتي: {uploaded_music.name}")
+        if _ingest_chunked_audio_payload(mob_mus_val, slot="mus"):
+            st.rerun()
+
+        if st.session_state.get("mus_ready_path") and os.path.exists(st.session_state["mus_ready_path"]):
+            chosen_music_path = st.session_state["mus_ready_path"]
+            st.success(f"✅ تم تفعيل الخلفية الصوتية الخاصة: {st.session_state.get('mus_ready_name', '')}")
+            st.audio(chosen_music_path, format="audio/mp3")
 
 voice_name = "ar-OM-AbdullahNeural"
 speech_rate_val = "+0%"
@@ -1111,22 +1178,23 @@ if audio_mode in ("vo_with_music", "vo_only"):
             st.audio(str(preview_mp3), format="audio/mp3", autoplay=just_clicked_preview)
 
 elif audio_mode == "custom_vo_with_music":
-    up_vo_rec = st.file_uploader(
-        "🎤 ارفع تسجيلك الصوتي من الجوال أو الواتساب (يدعم MP3 / M4A / OGG / OPUS / WAV)",
-        type=None,
-        key="user_voice_rec",
+    _ingest_chunked_audio_payload(st.session_state.get("mob_custom_vo_key"), slot="vo")
+    mob_vo_val = _mobile_uploader(
+        mode="audio",
+        title="🎤 ارفع تسجيلك الصوتي من الجوال أو الواتساب",
+        subtitle="يدعم جميع صيغ التسجيل الصوتي ومقاطع الفيديو ويقوم بتصفيتها وتفخيمها إذاعياً",
+        btn_label="🎤 اضغط لاختيار التسجيل الصوتي من جوالك",
+        ack_token=st.session_state["vo_ack_token"],
+        reset_counter=st.session_state["uploader_gen"],
+        key="mob_custom_vo_key",
     )
-    if up_vo_rec is not None and getattr(up_vo_rec, "size", 0) > 0:
-        ext_v = Path(up_vo_rec.name).suffix.lower() or ".m4a"
-        raw_rec = WORK_ROOT / f"raw_user_vo{ext_v}"
-        mastered_rec = WORK_ROOT / "mastered_user_vo.mp3"
-        raw_rec.write_bytes(up_vo_rec.getbuffer())
-        if master_broadcast_voice_audio(str(raw_rec), str(mastered_rec)):
-            approved_vo_path = str(mastered_rec)
-            st.success("🎧 تم تصفية وتفخيم تسجيلك الصوتي بنجاح:")
-            st.audio(str(mastered_rec))
-        else:
-            st.error("تعذر قراءة الملف الصوتي — تأكد من اختيار تسجيل صوتي صالح.")
+    if _ingest_chunked_audio_payload(mob_vo_val, slot="vo"):
+        st.rerun()
+
+    if st.session_state.get("vo_ready_path") and os.path.exists(st.session_state["vo_ready_path"]):
+        approved_vo_path = st.session_state["vo_ready_path"]
+        st.success(f"🎧 تم تصفية وتفخيم تسجيلك الصوتي بنجاح ({st.session_state.get('vo_ready_name', '')}):")
+        st.audio(approved_vo_path, format="audio/mp3")
 
 # ==============================================================================
 # STEP 4: Fast Cached Preview + Render & Save to Mobile / PC
@@ -1169,7 +1237,7 @@ with st.expander("👁️ اضغط لمعاينة شكل شاشة البداية
         st.image(pv_scene_bytes, use_container_width=True)
 
 if len(ordered_basket_items) == 0:
-    st.info("⬆️ ارفع مقطع فيديو واحداً أو صورة واحدة على الأقل في الخطوة (2) لتفعيل زر إنتاج الفيديو.")
+    st.info("⬆️ ارفع مقطع فيديو واحداً أو صورة واحدة على الأقل في الخطوة (2) أعلاه لتفعيل زر إنتاج الفيديو.")
 
 if st.button(
     f"👑 بدء الإخراج السينمائي وإنتاج الفيديو الآن ({target_w}×{target_h})",

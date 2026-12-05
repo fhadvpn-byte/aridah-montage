@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  * {
+    box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, Arial, sans-serif;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    direction: rtl;
+    overflow: hidden;
+  }
+  .uploader-card {
+    background: #ffffff;
+    border: 2.5px dashed #0b4f32;
+    border-radius: 16px;
+    padding: 16px 14px;
+    text-align: center;
+    transition: all 0.2s ease;
+  }
+  .uploader-card.dragover {
+    background: #eaf6f0;
+    border-color: #d4af37;
+  }
+  .uploader-card.compact {
+    border-width: 2px;
+    border-color: #2f6b50;
+    padding: 12px;
+  }
+  .title-text {
+    color: #0b3522;
+    font-size: 1.04rem;
+    font-weight: 800;
+    margin: 0 0 6px 0;
+    line-height: 1.5;
+  }
+  .sub-text {
+    color: #3b5949;
+    font-size: 0.86rem;
+    font-weight: 600;
+    margin: 0 0 12px 0;
+    line-height: 1.5;
+  }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+  }
+  .upload-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: linear-gradient(135deg, #0b4f32 0%, #146e46 100%);
+    color: #ffffff;
+    border: 2px solid #d4af37;
+    border-radius: 13px;
+    padding: 13px 18px;
+    font-size: 1.0rem;
+    font-weight: 800;
+    cursor: pointer;
+    width: 100%;
+    min-height: 52px;
+    box-shadow: 0 4px 12px rgba(11, 79, 50, 0.20);
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .upload-btn.secondary {
+    background: #f2f7f4;
+    color: #0b4f32;
+    border: 1.5px solid #8eb5a1;
+    box-shadow: none;
+    min-height: 44px;
+    padding: 9px 14px;
+    font-size: 0.91rem;
+  }
+  .upload-btn:active {
+    transform: scale(0.985);
+  }
+  /* Native file input overlays the label transparently so mobile browsers NEVER block or disable it */
+  .upload-btn input[type="file"] {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .status-box {
+    display: none;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #eef7f2;
+    border: 1px solid #b6d8c5;
+    text-align: right;
+  }
+  .status-box.error {
+    background: #fff4f4;
+    border-color: #f1b5b5;
+    color: #8a1f1f;
+  }
+  .status-label {
+    font-size: 0.90rem;
+    font-weight: 800;
+    color: #0b4028;
+    margin-bottom: 6px;
+    word-break: break-word;
+  }
+  .status-box.error .status-label {
+    color: #8a1f1f;
+    margin-bottom: 0;
+  }
+  .prog-track {
+    width: 100%;
+    height: 10px;
+    background: #d5e6dc;
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #0b4f32 0%, #d4af37 100%);
+    border-radius: 99px;
+    transition: width 0.2s ease;
+  }
+</style>
+</head>
+<body>
+  <div id="card" class="uploader-card">
+    <div id="titleEl" class="title-text">🎬 إرفاق مقاطع الفيديو والصور من الجوال أو الكمبيوتر</div>
+    <div id="subEl" class="sub-text">يقبل جميع فيديوهات الكاميرا والمعرض والواتساب مهما كان حجمها أو صيغتها</div>
+
+    <div class="btn-row">
+      <label class="upload-btn" id="primaryBtn">
+        <span id="primaryBtnLbl">📱 اضغط هنا لاختيار الفيديو والصور من المعرض</span>
+        <input id="fileInputGallery" type="file" accept="video/*,image/*" multiple />
+      </label>
+
+      <label class="upload-btn secondary" id="secondaryBtn">
+        <span id="secondaryBtnLbl">📂 أو اختر من مدير الملفات (كل الصيغ)</span>
+        <input id="fileInputAll" type="file" multiple />
+      </label>
+    </div>
+
+    <div id="statusBox" class="status-box">
+      <div id="statusLabel" class="status-label">جاري التحضير...</div>
+      <div id="progTrack" class="prog-track">
+        <div id="progFill" class="prog-fill"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function() {
+  const CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB raw chunks -> fast & rock-solid on 4G/5G reconnects
+
+  let fileQueue = [];
+  let totalQueuedInBatch = 0;
+  let processedInBatch = 0;
+  let activeTransfer = null; // { uploadId, file, chunkIdx, totalChunks, currentPayload, attempt, lastSentAt }
+  let latestServerAck = "";
+  let currentMode = "media";
+
+  const card = document.getElementById("card");
+  const titleEl = document.getElementById("titleEl");
+  const subEl = document.getElementById("subEl");
+  const primaryBtnLbl = document.getElementById("primaryBtnLbl");
+  const secondaryBtn = document.getElementById("secondaryBtn");
+  const fileInputGallery = document.getElementById("fileInputGallery");
+  const fileInputAll = document.getElementById("fileInputAll");
+  const statusBox = document.getElementById("statusBox");
+  const statusLabel = document.getElementById("statusLabel");
+  const progTrack = document.getElementById("progTrack");
+  const progFill = document.getElementById("progFill");
+
+  function postToStreamlit(type, extra) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, extra || {}), "*");
+  }
+
+  function syncHeight() {
+    const h = document.body.scrollHeight + 6;
+    postToStreamlit("streamlit:setFrameHeight", { height: h });
+  }
+
+  function showStatus(msg, pct, isError) {
+    statusBox.style.display = "block";
+    statusBox.className = isError ? "status-box error" : "status-box";
+    statusLabel.textContent = msg;
+    if (isError || pct === null) {
+      progTrack.style.display = "none";
+    } else {
+      progTrack.style.display = "block";
+      progFill.style.width = Math.max(2, Math.min(100, pct)) + "%";
+    }
+    syncHeight();
+  }
+
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const step = 0x8000;
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(binary);
+  }
+
+  function randomId() {
+    return "up_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+  }
+
+  function enqueueFiles(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    const picked = Array.from(fileList);
+    let zeroCount = 0;
+    const valid = [];
+    for (const f of picked) {
+      if (!f || f.size === 0) {
+        zeroCount++;
+      } else {
+        valid.push(f);
+      }
+    }
+    if (valid.length === 0 && zeroCount > 0) {
+      showStatus("⚠️ المقطع المختار غير محمّل على ذاكرة الجوال (موجود في سحابة قوقل فقط). قم بتنزيله للجهاز أولاً أو اختر مقطعاً محفوظاً بالهاتف.", null, true);
+      return;
+    }
+    if (fileQueue.length === 0 && !activeTransfer) {
+      totalQueuedInBatch = valid.length;
+      processedInBatch = 0;
+    } else {
+      totalQueuedInBatch += valid.length;
+    }
+    for (const f of valid) {
+      fileQueue.push(f);
+    }
+    if (!activeTransfer) {
+      startNextFile();
+    }
+  }
+
+  function startNextFile() {
+    if (fileQueue.length === 0) {
+      activeTransfer = null;
+      showStatus("✅ اكتمل رفع الملفات بنجاح! تم حفظها في القائمة أدناه (يمكنك إضافة المزيد).", 100, false);
+      return;
+    }
+    const nextFile = fileQueue.shift();
+    const totalChunks = Math.max(1, Math.ceil(nextFile.size / CHUNK_BYTES));
+    activeTransfer = {
+      uploadId: randomId(),
+      file: nextFile,
+      chunkIdx: 0,
+      totalChunks: totalChunks,
+      currentPayload: null,
+      attempt: 0,
+      lastSentAt: 0
+    };
+    prepareAndSendCurrentChunk();
+  }
+
+  function prepareAndSendCurrentChunk() {
+    if (!activeTransfer) return;
+    const t = activeTransfer;
+    const start = t.chunkIdx * CHUNK_BYTES;
+    const end = Math.min(t.file.size, start + CHUNK_BYTES);
+    const blob = t.file.slice(start, end);
+
+    const fileNum = processedInBatch + 1;
+    const filePct = Math.round((t.chunkIdx / t.totalChunks) * 100);
+    const sizeMB = (t.file.size / (1024 * 1024)).toFixed(1);
+    showStatus(
+      "⏳ جاري رفع (" + fileNum + " من " + totalQueuedInBatch + "): " + (t.file.name || "فيديو الجوال") + " (" + sizeMB + " MB) — " + filePct + "%",
+      filePct,
+      false
+    );
+
+    const reader = new FileReader();
+    reader.onload = function(ev) {
+      if (!activeTransfer || activeTransfer.uploadId !== t.uploadId) return;
+      const b64 = arrayBufferToBase64(ev.target.result);
+      t.currentPayload = {
+        upload_id: t.uploadId,
+        file_name: t.file.name || "mobile_clip",
+        file_size: t.file.size,
+        mime_type: t.file.type || "",
+        chunk_index: t.chunkIdx,
+        total_chunks: t.totalChunks,
+        data_b64: b64,
+        attempt: 0
+      };
+      dispatchCurrentPayload();
+    };
+    reader.onerror = function() {
+      showStatus("⚠️ تعذر قراءة هذا الملف من الجوال — جرب اختياره من مدير الملفات.", null, true);
+      activeTransfer = null;
+      if (fileQueue.length > 0) setTimeout(startNextFile, 800);
+    };
+    reader.readAsArrayBuffer(blob);
+  }
+
+  function dispatchCurrentPayload() {
+    if (!activeTransfer || !activeTransfer.currentPayload) return;
+    activeTransfer.attempt += 1;
+    activeTransfer.lastSentAt = Date.now();
+    const out = Object.assign({}, activeTransfer.currentPayload, { attempt: activeTransfer.attempt });
+    postToStreamlit("streamlit:setComponentValue", { value: out, dataType: "json" });
+  }
+
+  function checkAckAndAdvance(ackToken) {
+    if (!ackToken) return;
+    latestServerAck = ackToken;
+    if (!activeTransfer) return;
+    const expectedAck = activeTransfer.uploadId + ":" + activeTransfer.chunkIdx;
+    if (ackToken === expectedAck) {
+      activeTransfer.chunkIdx += 1;
+      activeTransfer.currentPayload = null;
+      if (activeTransfer.chunkIdx >= activeTransfer.totalChunks) {
+        processedInBatch += 1;
+        startNextFile();
+      } else {
+        prepareAndSendCurrentChunk();
+      }
+    }
+  }
+
+  // Watchdog: if mobile Chrome was reconnecting WebSocket ("CONNECTING...") when gallery closed, retry automatically every 1.6s!
+  setInterval(function() {
+    if (!activeTransfer || !activeTransfer.currentPayload) return;
+    const expectedAck = activeTransfer.uploadId + ":" + activeTransfer.chunkIdx;
+    if (latestServerAck === expectedAck) {
+      checkAckAndAdvance(latestServerAck);
+      return;
+    }
+    if (Date.now() - activeTransfer.lastSentAt >= 1600) {
+      dispatchCurrentPayload();
+    }
+  }, 600);
+
+  fileInputGallery.addEventListener("change", function(e) {
+    enqueueFiles(e.target.files);
+    e.target.value = "";
+  });
+
+  fileInputAll.addEventListener("change", function(e) {
+    enqueueFiles(e.target.files);
+    e.target.value = "";
+  });
+
+  card.addEventListener("dragover", function(e) {
+    e.preventDefault();
+    card.classList.add("dragover");
+  });
+  card.addEventListener("dragleave", function() {
+    card.classList.remove("dragover");
+  });
+  card.addEventListener("drop", function(e) {
+    e.preventDefault();
+    card.classList.remove("dragover");
+    if (e.dataTransfer && e.dataTransfer.files) {
+      enqueueFiles(e.dataTransfer.files);
+    }
+  });
+
+  window.addEventListener("message", function(event) {
+    if (!event.data || event.data.type !== "streamlit:render") return;
+    const args = event.data.args || {};
+    if (args.mode === "audio") {
+      currentMode = "audio";
+      card.classList.add("compact");
+      titleEl.textContent = args.title || "🎵 رفع ملف صوتي أو تسجيل من الجوال";
+      subEl.textContent = args.subtitle || "يدعم MP3 / M4A / WAV / OGG وتسجيلات الواتساب";
+      primaryBtnLbl.textContent = args.btn_label || "🎤 اضغط لاختيار الملف الصوتي من جهازك";
+      fileInputGallery.setAttribute("accept", "audio/*,video/*");
+      secondaryBtn.style.display = "none";
+    } else {
+      currentMode = "media";
+      card.classList.remove("compact");
+      if (args.title) titleEl.textContent = args.title;
+      if (args.subtitle) subEl.textContent = args.subtitle;
+      if (args.btn_label) primaryBtnLbl.textContent = args.btn_label;
+      fileInputGallery.setAttribute("accept", "video/*,image/*");
+      secondaryBtn.style.display = "inline-flex";
+    }
+    if (args.reset_counter && window._lastReset !== args.reset_counter) {
+      window._lastReset = args.reset_counter;
+      if (!activeTransfer) {
+        statusBox.style.display = "none";
+      }
+    }
+    if (args.ack_token) {
+      checkAckAndAdvance(args.ack_token);
+    }
+    syncHeight();
+  });
+
+  postToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+  setTimeout(syncHeight, 80);
+})();
+</script>
+</body>
+</html>
