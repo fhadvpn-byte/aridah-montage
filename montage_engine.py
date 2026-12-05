@@ -139,19 +139,61 @@ def get_ffmpeg_path() -> str:
     raise RuntimeError("لم يتم العثور على محرك FFmpeg.")
 
 
+VIDEO_FONTS_CATALOG = {
+    "kufi_royal": {
+        "label": "🏛️ الخط الكوفي الهندسي الفاخر (تلفزيوني فخم — موصى به)",
+        "local": "Kufi-Royal.ttf",
+        "url": "",
+    },
+    "naskh_royal": {
+        "label": "📜 خط النسخ الملكي الأصيل (فخم للتراث والتشكيل مثل الحُرَّث)",
+        "local": "Naskh-Royal.ttf",
+        "url": "",
+    },
+    "aref_ruqaa": {
+        "label": "✒️ خط الرقعة الديواني المزخرف (فني فاخر للمناسبات والطبيعة)",
+        "local": "ArefRuqaa-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/arefruqaa/ArefRuqaa-Bold.ttf",
+    },
+    "amiri_classic": {
+        "label": "✨ الخط الأميري الكلاسيكي الفاخر (أدبي ووقور)",
+        "local": "Amiri-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/amiri/Amiri-Bold.ttf",
+    },
+    "almarai_tv": {
+        "label": "📺 خط المراعي التلفزيوني السعودي العريض (قوي وبارز)",
+        "local": "Almarai-ExtraBold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/almarai/Almarai-ExtraBold.ttf",
+    },
+    "tajawal_modern": {
+        "label": "💎 خط تجول العصري الناعم",
+        "local": "Tajawal-Bold.ttf",
+        "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Bold.ttf",
+    },
+}
+
+_ACTIVE_FONT_CHOICE = "kufi_royal"
+_CUSTOM_FONT_FILE: Optional[str] = None
+
+
+def set_active_video_font(font_key: str = "kufi_royal", custom_font_path: Optional[str] = None) -> None:
+    global _ACTIVE_FONT_CHOICE, _CUSTOM_FONT_FILE
+    _ACTIVE_FONT_CHOICE = font_key or "kufi_royal"
+    _CUSTOM_FONT_FILE = custom_font_path if (custom_font_path and os.path.exists(custom_font_path)) else None
+
+
 def ensure_arabic_font(bold: bool = True) -> str:
-    font_filename = "Tajawal-Bold.ttf" if bold else "Tajawal-Medium.ttf"
-    cached_font = ASSETS_DIR / font_filename
+    if _CUSTOM_FONT_FILE and os.path.exists(_CUSTOM_FONT_FILE):
+        return _CUSTOM_FONT_FILE
+
+    spec = VIDEO_FONTS_CATALOG.get(_ACTIVE_FONT_CHOICE, VIDEO_FONTS_CATALOG["kufi_royal"])
+    cached_font = ASSETS_DIR / spec["local"]
     if cached_font.exists() and cached_font.stat().st_size > 20_000:
         return str(cached_font)
 
-    urls = [
-        f"https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/{font_filename}",
-        "https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Bold.ttf",
-    ]
-    for url in urls:
+    if spec.get("url"):
         try:
-            resp = requests.get(url, timeout=6)
+            resp = requests.get(spec["url"], timeout=7)
             if resp.status_code == 200 and len(resp.content) > 20_000:
                 cached_font.write_bytes(resp.content)
                 return str(cached_font)
@@ -159,11 +201,12 @@ def ensure_arabic_font(bold: bool = True) -> str:
             pass
 
     fallback_paths = [
+        str(ASSETS_DIR / "Kufi-Royal.ttf"),
+        str(ASSETS_DIR / "Naskh-Royal.ttf"),
         "C:/Windows/Fonts/arialbd.ttf",
         "C:/Windows/Fonts/tahomabd.ttf",
         str(ASSETS_DIR / "DejaVuSans-Bold.ttf"),
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf",
     ]
     for path in fallback_paths:
         if os.path.exists(path):
@@ -173,6 +216,8 @@ def ensure_arabic_font(bold: bool = True) -> str:
 
 def load_backup_font(size: int) -> ImageFont.FreeTypeFont:
     backup_candidates = [
+        str(ASSETS_DIR / "Kufi-Royal.ttf"),
+        str(ASSETS_DIR / "Naskh-Royal.ttf"),
         "C:/Windows/Fonts/arialbd.ttf",
         "C:/Windows/Fonts/tahomabd.ttf",
         str(ASSETS_DIR / "DejaVuSans-Bold.ttf"),
@@ -616,8 +661,13 @@ def render_intro_or_outro_card(
         # Luxury Framed Signature Pill for Producer / Supervisor in Outro!
         if closing_sub:
             sig_y = cur_y + max(1, len(lines_out)) * gap_out + int(height * 0.038)
-            sw, sh = measure_text(draw, closing_sub, f_sub)
-            box_w = min(int(width * 0.82), sw + 74)
+            sig_px = int(base_dim * 0.033 * min(s, 1.28))
+            f_sig = load_font(sig_px, bold=True)
+            while sig_px > 20 and measure_text(draw, closing_sub, f_sig)[0] > int(width * 0.74):
+                sig_px -= 2
+                f_sig = load_font(sig_px, bold=True)
+            sw, sh = measure_text(draw, closing_sub, f_sig)
+            box_w = min(int(width * 0.84), sw + 74)
             box_h = sh + 30
             draw.rounded_rectangle(
                 (cx - box_w // 2, sig_y - box_h // 2, cx + box_w // 2, sig_y + box_h // 2),
@@ -626,7 +676,7 @@ def render_intro_or_outro_card(
                 outline=(*acc, 210),
                 width=2,
             )
-            draw_ar_text(draw, (cx, sig_y), closing_sub, f_sub, (*acc_light, 255))
+            draw_ar_text(draw, (cx, sig_y), closing_sub, f_sig, (*acc_light, 255))
 
         footer_parts = [p for p in [date_str.strip(), outro_footer_motto.strip()] if p]
         if footer_parts:
@@ -943,8 +993,11 @@ def generate_live_studio_preview(
     show_logo: bool,
     show_lower_third: bool,
     font_scale: float,
+    font_family_key: str = "kufi_royal",
+    custom_font_path: Optional[str] = None,
     sample_image_bytes: Optional[bytes] = None,
 ) -> Tuple[Image.Image, Image.Image]:
+    set_active_video_font(font_family_key, custom_font_path)
     """Render instant 0.2s live preview of BOTH the Royal Intro Card and Scene Overlay!"""
     w, h = (540, 960) if orientation == "portrait" else (960, 540)
     with tempfile.TemporaryDirectory(dir=str(WORK_ROOT)) as ptmp:
@@ -1569,6 +1622,8 @@ def build_official_montage(
     selected_music_path: Optional[str] = None,
     enable_transitions: bool = True,
     font_scale: float = 1.35,
+    font_family_key: str = "kufi_royal",
+    custom_font_path: Optional[str] = None,
     photo_duration: float = 4.0,
     include_intro: bool = True,
     include_outro: bool = True,
@@ -1581,6 +1636,7 @@ def build_official_montage(
 ) -> Dict[str, object]:
     if not media_items:
         raise ValueError("يرجى رفع صورة واحدة أو مقطع فيديو واحد على الأقل.")
+    set_active_video_font(font_family_key, custom_font_path)
 
     ffmpeg_exe = get_ffmpeg_path()
     width, height = (1080, 1920) if orientation == "portrait" else (1920, 1080)

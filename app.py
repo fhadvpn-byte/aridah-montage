@@ -13,6 +13,7 @@ importlib.reload(_me)
 
 BASE_DIR = _me.BASE_DIR
 COLOR_GRADES = _me.COLOR_GRADES
+VIDEO_FONTS_CATALOG = _me.VIDEO_FONTS_CATALOG
 MUSIC_LIBRARY = _me.MUSIC_LIBRARY
 WORK_ROOT = _me.WORK_ROOT
 build_official_montage = _me.build_official_montage
@@ -126,15 +127,119 @@ REVERSE_THEME_LABELS = {v: k for k, v in THEME_LABELS.items()}
 
 COLOR_GRADE_LABELS = {v["label"]: k for k, v in COLOR_GRADES.items()}
 REVERSE_GRADE_LABELS = {k: v["label"] for k, v in COLOR_GRADES.items()}
+FONT_FAMILY_LABELS = {v["label"]: k for k, v in VIDEO_FONTS_CATALOG.items()}
+REVERSE_FONT_LABELS = {k: v["label"] for k, v in VIDEO_FONTS_CATALOG.items()}
 
 MUSIC_TRACK_NAMES = list(MUSIC_LIBRARY.keys())
 
 IDENTITY_PRESETS = {
+    "🏞️ طبيعة وأمطار — جبال ومتنزهات الحُرَّث وجازان": {
+        "mode": "tourism",
+        "theme": "emerald",
+        "layout": "cinematic_minimal",
+        "grade": "cool_rain",
+        "font": "naskh_royal",
+        "music_idx": 0,
+        "auto_hide_lt": True,
+        "banner_bg": "linear-gradient(135deg, #0d4a38 0%, #1b7a5c 100%)",
+        "hdr1": "جمال الطبيعة والأجواء الماطرة",
+        "hdr2": "محافظة الحُرَّث  •  منطقة جازان",
+        "dept": "عدسة وتوثيق محافظة الحُرَّث",
+        "corner": "أجواء الحُرَّث",
+        "outro_main": "مشاهدة ممتعة لأجمل اللقطات الطبيعية",
+        "outro_sub": "تصوير ومونتاج رقمي — محافظة الحُرَّث",
+        "outro_motto": "طبيعة الحُرَّث الساحرة",
+        "emblem_main": "أجواء",
+        "emblem_sub": "الحُرَّث",
+        "default_title": "أجواء خيالية وإطلالة ساحرة من جبال محافظة الحُرَّث",
+        "default_sub": "أمطار وضباب محافظة الحُرَّث",
+        "default_vo": (
+            "مشاهد ساحرة تأخذكم في جولة هادئة لرصد الأجواء الماطرة والمناظر الخلابة من محافظة الحُرَّث.\n"
+            "حيث تتعانق السحب مع قمم الجبال والطبيعة الخضراء في لوحة تبعث على الراحة والجمال."
+        ),
+    },
+    "⚽ رياضي — مباريات وبطولات الحُرَّث": {
+        "mode": "sports",
+        "theme": "stadium_navy",
+        "layout": "sports_broadcast",
+        "grade": "cinema_hdr",
+        "font": "kufi_royal",
+        "music_idx": 4,
+        "auto_hide_lt": True,
+        "banner_bg": "linear-gradient(135deg, #0b1d3a 0%, #163a70 100%)",
+        "hdr1": "التغطية الإعلامية الرياضية  •  منافسات كرة القدم",
+        "hdr2": "محافظة الحُرَّث  •  توثيق البطولات والمباريات",
+        "dept": "قناة الحُرَّث الرياضية",
+        "corner": "تغطية كروية",
+        "outro_main": "شكراً لمتابعتكم التغطية الرياضية",
+        "outro_sub": "تصوير ومونتاج إعلامي احترافي",
+        "outro_motto": "كرة الحُرَّث",
+        "emblem_main": "تغطية",
+        "emblem_sub": "رياضية",
+        "default_title": "تغطية كروية | ملعب المقطابة بمحافظة الحُرَّث",
+        "default_sub": "كرة الحُرَّث • تغطية رياضية خاصة",
+        "default_vo": (
+            "أهلاً بكم في هذه التغطية الرياضية الخاصة التي ترصد أجمل اللحظات واللقطات الحماسية من محافظة الحُرَّث.\n"
+            "حيث حضرت الإثارة والندية والمهارات الكروية الرائعة وسط تفاعل كبير وحضور مميز على أرضية الميدان.\n"
+            "مع تمنياتنا لكم بمشاهدة ممتعة."
+        ),
+    },
+    "🌴 مناسبات وتكريم — أهالي محافظة الحُرَّث": {
+        "mode": "celebration",
+        "theme": "royal_burgundy",
+        "layout": "modern_floating",
+        "grade": "warm_royal",
+        "font": "naskh_royal",
+        "music_idx": 2,
+        "auto_hide_lt": True,
+        "banner_bg": "linear-gradient(135deg, #3a0c1b 0%, #681832 100%)",
+        "hdr1": "تغطية إعلامية خاصة  •  مناسبات واحتفالات",
+        "hdr2": "محافظة الحُرَّث  •  منطقة جازان",
+        "dept": "تغطية مناسبات الحُرَّث",
+        "corner": "مناسبات الحُرَّث",
+        "outro_main": "دامت أفراحكم ومناسباتكم السعيدة",
+        "outro_sub": "تصوير ومونتاج إعلامي",
+        "outro_motto": "محافظة الحُرَّث",
+        "emblem_main": "مناسبات",
+        "emblem_sub": "الحُرَّث",
+        "default_title": "تغطية حفل تكريم واحتفاء بمحافظة الحُرَّث",
+        "default_sub": "محافظة الحُرَّث • توثيق إعلامي مميز",
+        "default_vo": (
+            "في ليلة عامرة بالود والوفاء في محافظة الحُرَّث ، نصحبكم في هذه التغطية المميزة لتوثيق أجمل مشاهد الحفل والتكريم.\n"
+            "وسط حضور كريم ومشاعر صادقة تجسد روح الإخاء والتقدير ، سائلين الله دوام الأفراح والمسرات."
+        ),
+    },
+    "🚓 رسمي — قسم مرور محافظة الحُرَّث": {
+        "mode": "traffic",
+        "theme": "emerald",
+        "layout": "classic_news",
+        "grade": "cinema_hdr",
+        "font": "kufi_royal",
+        "music_idx": 3,
+        "auto_hide_lt": False,
+        "banner_bg": "linear-gradient(135deg, #083d25 0%, #0d5c3a 100%)",
+        "hdr1": "المملكة العربية السعودية  •  وزارة الداخلية  •  الأمن العام",
+        "hdr2": "الإدارة العامة للمرور  •  مرور منطقة جازان",
+        "dept": "قسم مرور محافظة الحُرَّث",
+        "corner": "مرور الحُرَّث",
+        "outro_main": "تم إعداد وتوثيق هذا التقرير الميداني",
+        "outro_sub": "بإشراف قسم مرور محافظة الحُرَّث",
+        "outro_motto": "أمنكم وسلامتكم غايتنا",
+        "emblem_main": "المرور",
+        "emblem_sub": "الأمن العام",
+        "default_title": "توثيق ميداني | جهود الضبط وتنظيم الحركة المرورية بمحافظة الحُرَّث",
+        "default_sub": "مرور منطقة جازان • قسم مرور محافظة الحُرَّث",
+        "default_vo": (
+            "في إطار الجهود الميدانية المستمرة لمرور منطقة جازان ، باشر قسم مرور محافظة الحُرَّث خطته الميدانية لتنظيم وتسهيل الحركة المرورية.\n"
+            "وشملت المهام انتشار الدوريات الرسمية في المحاور والمداخل الرئيسية لضمان انسيابية السير وسلامة مستخدمي الطريق."
+        ),
+    },
     "🚓 رسمي — قسم مرور محافظة العارضة": {
         "mode": "traffic",
         "theme": "emerald",
         "layout": "classic_news",
         "grade": "cinema_hdr",
+        "font": "kufi_royal",
         "music_idx": 3,
         "auto_hide_lt": False,
         "banner_bg": "linear-gradient(135deg, #083d25 0%, #0d5c3a 100%)",
@@ -154,125 +259,29 @@ IDENTITY_PRESETS = {
             "وشملت المهام انتشار الدوريات الرسمية في المحاور والمداخل الرئيسية لضمان انسيابية السير وسلامة مستخدمي الطريق."
         ),
     },
-    "⚽ رياضي — مباريات وبطولات كرة قدم": {
-        "mode": "sports",
-        "theme": "stadium_navy",
-        "layout": "sports_broadcast",
-        "grade": "cinema_hdr",
-        "music_idx": 4,
-        "auto_hide_lt": True,
-        "banner_bg": "linear-gradient(135deg, #0b1d3a 0%, #163a70 100%)",
-        "hdr1": "التغطية الإعلامية الرياضية  •  منافسات كرة القدم",
-        "hdr2": "توثيق المباريات والبطولات الكروية",
-        "dept": "قناة الحرث الرياضية",
-        "corner": "تغطية كروية",
-        "outro_main": "شكراً لمتابعتكم التغطية الرياضية",
-        "outro_sub": "تصوير ومونتاج إعلامي احترافي",
-        "outro_motto": "كرة الحرث",
-        "emblem_main": "تغطية",
-        "emblem_sub": "رياضية",
-        "default_title": "تغطية كروية | ملعب المقطابة — أبرز اللقطات والأهداف",
-        "default_sub": "كرة الحرث • تغطية رياضية خاصة",
-        "default_vo": (
-            "أهلاً بكم في هذه التغطية الرياضية الخاصة التي ترصد أجمل اللحظات واللقطات الحماسية من ملعب المقطابة.\n"
-            "حيث حضرت الإثارة والندية والمهارات الكروية الرائعة وسط تفاعل كبير وحضور مميز على أرضية الميدان.\n"
-            "مع تمنياتنا لكم بمشاهدة ممتعة."
-        ),
-    },
-    "🏞️ طبيعة وأمطار — جبال ومتنزهات العارضة وجازان": {
-        "mode": "tourism",
-        "theme": "emerald",
-        "layout": "cinematic_minimal",
-        "grade": "cool_rain",
-        "music_idx": 0,
-        "auto_hide_lt": True,
-        "banner_bg": "linear-gradient(135deg, #0d4a38 0%, #1b7a5c 100%)",
-        "hdr1": "جمال الطبيعة والأجواء الماطرة",
-        "hdr2": "محافظة العارضة  •  منطقة جازان",
-        "dept": "عدسة وتوثيق ميداني",
-        "corner": "أجواء العارضة",
-        "outro_main": "مشاهدة ممتعة لأجمل اللقطات الطبيعية",
-        "outro_sub": "تصوير ومونتاج رقمي",
-        "outro_motto": "طبيعة جازان الساحرة",
-        "emblem_main": "أجواء",
-        "emblem_sub": "الطبيعة",
-        "default_title": "أجواء خيالية وإطلالة ساحرة من جبال ومطل العارضة",
-        "default_sub": "أمطار وضباب محافظة العارضة",
-        "default_vo": (
-            "مشاهد ساحرة تأخذكم في جولة هادئة لرصد الأجواء الماطرة والمناظر الخلابة من محافظة العارضة.\n"
-            "حيث تتعانق السحب مع قمم الجبال والطبيعة الخضراء في لوحة تبعث على الراحة والجمال."
-        ),
-    },
-    "🌴 مناسبات وتكريم — حفلات وأفراح وملتقيات أهالي": {
-        "mode": "celebration",
-        "theme": "royal_burgundy",
-        "layout": "modern_floating",
-        "grade": "warm_royal",
-        "music_idx": 2,
-        "auto_hide_lt": True,
-        "banner_bg": "linear-gradient(135deg, #3a0c1b 0%, #681832 100%)",
-        "hdr1": "تغطية إعلامية خاصة  •  مناسبات واحتفالات",
-        "hdr2": "",
-        "dept": "تغطية المناسبات والتكريم",
-        "corner": "تغطية خاصة",
-        "outro_main": "دامت أفراحكم ومناسباتكم السعيدة",
-        "outro_sub": "تصوير ومونتاج إعلامي",
-        "outro_motto": "",
-        "emblem_main": "مناسبات",
-        "emblem_sub": "وتكريم",
-        "default_title": "تغطية حفل تكريم واحتفاء",
-        "default_sub": "توثيق إعلامي مميز",
-        "default_vo": (
-            "في ليلة عامرة بالود والوفاء ، نصحبكم في هذه التغطية المميزة لتوثيق أجمل مشاهد الحفل والتكريم.\n"
-            "وسط حضور كريم ومشاعر صادقة تجسد روح الإخاء والتقدير ، سائلين الله دوام الأفراح والمسرات."
-        ),
-    },
-    "🏛️ حكومي / تعليمي / بلدي عام": {
+    "🏛️ حكومي / تعليمي / بلدي — محافظة الحُرَّث": {
         "mode": "gov",
         "theme": "royal_teal",
         "layout": "classic_news",
         "grade": "cinema_hdr",
+        "font": "kufi_royal",
         "music_idx": 2,
         "auto_hide_lt": False,
         "banner_bg": "linear-gradient(135deg, #07242e 0%, #0e4454 100%)",
-        "hdr1": "المملكة العربية السعودية",
-        "hdr2": "تقرير إعلامي وتوثيق مرئي",
-        "dept": "العلاقات العامة والإعلام",
-        "corner": "توثيق رسمي",
+        "hdr1": "المملكة العربية السعودية  •  منطقة جازان",
+        "hdr2": "محافظة الحُرَّث  •  توثيق إعلامي مرئي",
+        "dept": "العلاقات العامة والإعلام — الحُرَّث",
+        "corner": "محافظة الحُرَّث",
         "outro_main": "شكراً لمتابعتكم هذا التقرير المرئي",
-        "outro_sub": "إعداد العلاقات العامة والإعلام",
+        "outro_sub": "إعداد العلاقات العامة والإعلام بمحافظة الحُرَّث",
         "outro_motto": "",
-        "emblem_main": "تقرير",
-        "emblem_sub": "رسمي",
-        "default_title": "تقرير مرئي | توثيق البرامج والمنجزات الميدانية",
-        "default_sub": "توثيق إعلامي رسمي",
+        "emblem_main": "محافظة",
+        "emblem_sub": "الحُرَّث",
+        "default_title": "تقرير مرئي | توثيق البرامج والمنجزات الميدانية بمحافظة الحُرَّث",
+        "default_sub": "محافظة الحُرَّث • توثيق إعلامي رسمي",
         "default_vo": (
-            "يستعرض هذا التقرير المرئي أبرز البرامج والمبادرات المنفذة على أرض الواقع.\n"
+            "يستعرض هذا التقرير المرئي أبرز البرامج والمبادرات المنفذة في محافظة الحُرَّث.\n"
             "حيث تتكامل الجهود المخلصة لتقديم خدمات نوعية وتحقيق التميز المستدام."
-        ),
-    },
-    "🕌 خيري / ثقافي / مبادرات مجتمعية": {
-        "mode": "charity",
-        "theme": "desert_sand",
-        "layout": "modern_floating",
-        "grade": "warm_royal",
-        "music_idx": 1,
-        "auto_hide_lt": False,
-        "banner_bg": "linear-gradient(135deg, #2a1e12 0%, #523a24 100%)",
-        "hdr1": "مبادرات مجتمعية وعطاء مستدام",
-        "hdr2": "",
-        "dept": "توثيق البرامج والمبادرات",
-        "corner": "مبادرة مجتمعية",
-        "outro_main": "شكراً لكل من ساهم وشارك في العطاء",
-        "outro_sub": "توثيق إعلامي",
-        "outro_motto": "",
-        "emblem_main": "عطاء",
-        "emblem_sub": "ومبادرة",
-        "default_title": "توثيق مبادرة وبرنامج مجتمعي",
-        "default_sub": "أثر باقٍ وعطاء متجدد",
-        "default_vo": (
-            "خطوات مباركة ومبادرات نوعية تسعى لخدمة المجتمع وصناعة الأثر الإيجابي المستدام.\n"
-            "نوثق لكم في هذا العرض جانباً من تلك الجهود المخلصة والعطاء المتجدد."
         ),
     },
     "🎬 إنتاج إعلامي حر — قناة خاصة": {
@@ -280,6 +289,7 @@ IDENTITY_PRESETS = {
         "theme": "charcoal_gold",
         "layout": "modern_floating",
         "grade": "cinema_hdr",
+        "font": "kufi_royal",
         "music_idx": 0,
         "auto_hide_lt": True,
         "banner_bg": "linear-gradient(135deg, #16191f 0%, #2b313d 100%)",
@@ -301,7 +311,6 @@ IDENTITY_PRESETS = {
     },
 }
 
-
 def apply_identity_preset() -> None:
     choice = st.session_state["identity_preset_choice"]
     preset = IDENTITY_PRESETS[choice]
@@ -317,6 +326,7 @@ def apply_identity_preset() -> None:
     st.session_state["theme_label_key"] = REVERSE_THEME_LABELS[preset["theme"]]
     st.session_state["layout_label_key"] = REVERSE_LAYOUT_STYLES[preset["layout"]]
     st.session_state["grade_label_key"] = REVERSE_GRADE_LABELS[preset["grade"]]
+    st.session_state["font_label_key"] = REVERSE_FONT_LABELS[preset["font"]]
     st.session_state["lt_behavior_key"] = (
         "✨ ظهور سينمائي ذكي (يظهر بنعومة ثم يفسح الشاشة للمشهد)"
         if preset["auto_hide_lt"]
@@ -329,7 +339,7 @@ def apply_identity_preset() -> None:
 
 
 if "identity_preset_choice" not in st.session_state:
-    st.session_state["identity_preset_choice"] = "🚓 رسمي — قسم مرور محافظة العارضة"
+    st.session_state["identity_preset_choice"] = "🏞️ طبيعة وأمطار — جبال ومتنزهات الحُرَّث وجازان"
     apply_identity_preset()
 
 if "report_date_val" not in st.session_state:
@@ -410,6 +420,26 @@ with st.sidebar:
         key="theme_label_key",
     )
     theme_key = THEME_LABELS[chosen_theme_label]
+
+    chosen_font_label = st.selectbox(
+        "🖋️ نوع الخط العربي الفاخر على الفيديو",
+        options=list(FONT_FAMILY_LABELS.keys()),
+        key="font_label_key",
+    )
+    font_family_key = FONT_FAMILY_LABELS[chosen_font_label]
+
+    custom_font_file_path = None
+    up_font = st.file_uploader(
+        "اختياري: ارفع خطاً عربياً خاصاً من جهازك (TTF / OTF)",
+        type=["ttf", "otf"],
+        key="custom_font_uploader",
+    )
+    if up_font is not None:
+        saved_font = WORK_ROOT / f"user_font_{up_font.name}"
+        saved_font.parent.mkdir(parents=True, exist_ok=True)
+        saved_font.write_bytes(up_font.getbuffer())
+        custom_font_file_path = str(saved_font)
+        st.success(f"تم تفعيل خطك الخاص: {up_font.name}")
 
     chosen_grade_label = st.selectbox(
         "🎬 الفلتر اللوني السينمائي لتحسين تصوير الجوال",
@@ -787,6 +817,8 @@ with st.expander("👁️ معاينة حية فورية لشكل شاشة ال�
         show_logo=show_logo,
         show_lower_third=show_lower_third,
         font_scale=font_scale,
+        font_family_key=font_family_key,
+        custom_font_path=custom_font_file_path,
         sample_image_bytes=first_photo_bytes,
     )
     pcol1, pcol2 = st.columns(2)
@@ -877,6 +909,8 @@ if st.button("👑 بدء الإخراج السينمائي الفاخر وإن�
             selected_music_path=chosen_music_path,
             enable_transitions=enable_transitions,
             font_scale=font_scale,
+            font_family_key=font_family_key,
+            custom_font_path=custom_font_file_path,
             photo_duration=float(photo_sec),
             include_intro=include_intro,
             include_outro=include_outro,
